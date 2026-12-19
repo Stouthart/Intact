@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The head, frosted glass over the cards that scroll under it, as SoPlay's and Tweakerz's: the app's icon, 28dp in
+     the middle of a button's 40dp and 8dp from the trail: the app's name in green; on Settings its name, after the
+     app's name in green and its › where both fit (Trail), and a tap on the app's name or icon goes back. The gear,
+     or on Settings the ✕, at the end. 40dp buttons with 10dp above and below, and a line under it all. -->
+<nl.stouthart.intact.Glass xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/head"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:baselineAligned="false"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp">
+
+        <FrameLayout
+            android:id="@+id/mark"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="8dp"
+            android:importantForAccessibility="no">
+
+            <View
+                android:id="@+id/mark_icon"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_gravity="center"
+                android:background="@drawable/mark"
+                android:translationY="2px"
+                tools:ignore="PxUsage" />
+        </FrameLayout>
+
+        <nl.stouthart.intact.Trail
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1">
+
+            <TextView
+                android:id="@+id/above"
+                style="@style/Heading"
+                android:maxLines="1"
+                android:text="@string/app_name"
+                android:textColor="@color/success"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/sep"
+                style="@style/Heading"
+                android:importantForAccessibility="no"
+                android:text="@string/trail_sep"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/heading"
+                style="@style/Heading"
+                android:accessibilityHeading="true"
+                android:ellipsize="end"
+                android:maxLines="1" />
+        </nl.stouthart.intact.Trail>
+
+        <ImageView
+            android:id="@+id/gear"
+            style="@style/Icon"
+            android:layout_marginStart="16dp"
+            android:contentDescription="@string/settings"
+            android:src="@drawable/ic_settings" />
+
+        <ImageView
+            android:id="@+id/close"
+            style="@style/Icon"
+            android:layout_marginStart="16dp"
+            android:contentDescription="@string/close"
+            android:src="@drawable/ic_close"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/panel" />
+</nl.stouthart.intact.Glass>

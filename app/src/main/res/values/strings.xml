@@ -1,0 +1,97 @@
+<resources>
+    <string name="app_name" translatable="false">Intact</string>
+
+    <string name="audio">Audio device</string>
+    <string name="headphones">Headphones</string>
+    <string name="headset">Headset</string>
+    <string name="speaker">Speaker</string>
+    <string name="hifi">Hi-Fi audio</string> <!-- A DAC or receiver. -->
+    <string name="car">Car audio</string>
+
+    <string name="current_codec">Current codec</string>
+    <string name="hi_res">Hi-Res</string>
+    <string name="locked_state">Locked · %1$s</string> <!-- The bitrate: "909 kb/s". -->
+    <string name="not_locked_state">Not locked · %1$s</string>
+    <string name="locked_unreadable">Locked · quality not readable on this device</string>
+    <string name="checked_state">%1$s · checked %2$s</string> <!-- While music plays: the encoder as last read, at that time. -->
+    <string name="playing_state">Not verified · checked when playback stops</string>
+
+    <string name="lock_title">Lock</string>
+    <string name="lock_summary_hop">AAC → LDAC %1$s %2$d-bit · %3$s</string> <!-- %2$d: 24 or 32; %3$s: the bitrate, "909 kb/s". -->
+    <string name="lock_summary_direct">LDAC %1$s %2$d-bit · %3$s</string>
+    <string name="auto_mode">Auto lock</string>
+    <string name="off">Off</string>
+    <string name="on">On</string>
+    <string name="sample_rate">Sample rate</string>
+    <string name="sample_rate_recommended">Recommended sample rate</string>
+    <string name="quality">Playback quality</string>
+    <string name="lock_now">Lock now</string>
+    <string name="play">Play</string> <!-- The music app's, by the key a headset's button sends. -->
+    <string name="pause">Pause</string>
+    <string name="previous">Previous</string>
+    <string name="next">Next</string>
+    <string name="last_lock">Last lock %1$s · took %2$s</string>
+    <string name="last_failed">Last lock %1$s failed · %2$s</string>
+
+    <string name="pair">Pair with Intact</string>
+    <string name="locking">Locking…</string>
+    <string name="not_locked">Not locked</string>
+    <string name="kbps">%1$d kb/s</string>
+    <string name="failed">Failed</string>
+    <string name="unverified_text">encoder not readable</string> <!-- After "Last lock 21:22 failed · ". -->
+    <string name="unverified_state">Not verified · not readable on this device</string>
+    <string name="no_dump_text">needs the DUMP permission</string> <!-- After "Last lock 21:22 failed · ". -->
+    <string name="no_dump_state">Not verified · needs the DUMP permission</string>
+    <string name="switched_text">headphones changed during the lock</string> <!-- After "Last lock 21:22 failed · ". -->
+    <string name="still_connecting">headphones still connecting</string> <!-- After "Last lock 21:22 failed · ". -->
+    <!-- After "Last lock 21:22 failed · ": Auto lock's. -->
+    <string name="auto_refused">not allowed in the background</string>
+    <string name="no_ldac">These headphones don\'t support LDAC</string>
+    <string name="bluetooth_off">Bluetooth is off</string>
+    <string name="bluetooth_timeout">Bluetooth didn\'t respond</string>
+    <string name="pause_first">Pause playback first</string>
+
+    <string name="settings">Settings</string> <!-- The page, in the head and for TalkBack on the gear. -->
+    <string name="close">Close</string>
+    <string name="back_to">Back to %1$s</string> <!-- On Settings, the app's name and icon, for TalkBack. -->
+    <string name="trail_sep" translatable="false">\u00A0›\u00A0</string>
+    <string name="app_settings">App settings</string>
+    <string name="expanded">Expanded</string> <!-- A folding card's state, for TalkBack. -->
+    <string name="collapsed">Collapsed</string>
+    <string name="detour">Audio relay</string> <!-- Its card's title, and its notification channel's name. -->
+    <string name="direct_output">Direct output</string> <!-- The relay's Off or On: music past Android's mixer. -->
+    <string name="the_music_app">the music app</string> <!-- One without a name Android shows. -->
+    <string name="detour_connecting">Connecting to the relay…</string>
+    <string name="detour_ready">Ready for a music app</string>
+    <string name="detour_playing">Relaying %1$s</string> <!-- The app's name: "Relaying Player". -->
+    <string name="detour_absent">Not running</string>
+    <string name="detour_refused">Android refused the relay</string>
+    <string name="appearance">Appearance</string>
+    <string name="system">System</string> <!-- Follows the device. -->
+    <string name="light">Light</string>
+    <string name="dark">Dark</string>
+
+    <string name="copyright" translatable="false">Intact %1$s · Copyright © 2026 Stouthart</string>
+    <string name="no_device">No headphones connected</string>
+    <string name="battery">%1$d%%</string> <!-- The headphones' battery, in the device line. -->
+    <!-- The line under the format: a rate or two beside LDAC's own right above it, and its color says what they
+         mean together: green for no resample, the warning color for one that Sample rate avoids, gray for one
+         nothing changes. -->
+    <!-- While an app plays past the mixer, on a direct output: that stream's rate. -->
+    <string name="direct_at">Direct %1$s</string>
+    <!-- While an app plays through the mixer: the rate of the audio it hands over. -->
+    <string name="audio_at">Audio %1$s</string>
+    <!-- RedMagic's and the Legion Tab's mixers stay at one rate (48 kHz), as the README tells: LDAC at another,
+         and music at another. -->
+    <string name="mixer_at">Mixer %1$s</string>
+    <string name="audio_mixer">Audio %1$s · mixer %2$s</string>
+    <!-- What the line's color says, for TalkBack. -->
+    <string name="resample_none">No resampling</string>
+    <string name="resample_ldac">Resampled to LDAC\'s rate</string>
+    <string name="resample_mixer">Resampled by the mixer</string>
+    <string name="resample_top">Resampled to LDAC\'s rate, whatever is set</string>
+    <string name="resample_both">Resampled by the mixer, then again for LDAC</string>
+    <string name="resample_if_mixed">If audio uses the mixer, it is resampled to LDAC\'s rate</string>
+    <string name="not_paired">Pair the headphones with Intact first</string>
+    <string name="no_bluetooth">Allow Nearby devices</string>
+</resources>

@@ -1,0 +1,21 @@
+<resources>
+    <!-- The Studio palette (light), after VS Code's Light 2026; values-night has the dark one. White and gray
+         surfaces, neutral text, one blue accent: fills (buttons, the Play circle, the cards' bars) take accent,
+         text and line icons accent_text; a chosen segment a wash of it (chosen), with an accent edge and
+         text. Every text color is at least 4.5:1 on what it sits on (the lowest: success on a panel, 4.5); fills
+         and icons at least 3:1. -->
+    <color name="bg">#FFFFFFFF</color>
+    <color name="card">#FFFAFAFD</color>
+    <color name="panel">#FFF0F0F3</color> <!-- Rows and panels: gray, set apart from the cards. -->
+    <color name="text">#FF202020</color>
+    <color name="text2">#FF606060</color>
+    <color name="accent">#FF0069CC</color>
+    <color name="accent_text">#FF0069CC</color> <!-- The same as accent in light. -->
+    <color name="on_accent">#FFFFFFFF</color>
+    <color name="chosen">#FFE6EEF9</color> <!-- 8% accent on a card: accent text 4.6:1. -->
+    <color name="ripple">#33FFFFFF</color> <!-- On accent buttons. -->
+    <color name="warning">#FFAD0707</color>
+    <color name="success">#FF2E7D32</color>
+    <color name="glass">#B8FFFFFF</color> <!-- bg at 72%: the wash over the frosted head. -->
+    <color name="icon_bg">#FF232426</color> <!-- The launcher icon's dark gray, in both themes. -->
+</resources>

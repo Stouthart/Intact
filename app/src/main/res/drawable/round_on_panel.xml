@@ -1,0 +1,10 @@
+<!-- Previous and Next on the codec's panel: round as the gear, in the ground's color, as the gear's gray is the
+     panel's own. -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="?android:attr/colorControlHighlight">
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="@color/bg" />
+        </shape>
+    </item>
+</ripple>

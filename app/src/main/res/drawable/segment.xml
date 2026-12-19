@@ -1,0 +1,6 @@
+<!-- The track of a row of choices (Choices): as long as the row, under all of them. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/panel" />
+    <corners android:radius="24dp" />
+</shape>

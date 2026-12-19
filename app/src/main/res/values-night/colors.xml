@@ -1,0 +1,15 @@
+<resources>
+    <!-- The Studio palette (dark), after VS Code's Dark 2026: near-black grays, the button blue for fills with white
+         text (4.8:1), its lighter link blue for accent text and icons, as the button blue reads only 3.6:1 as text. -->
+    <color name="bg">#FF121314</color>
+    <color name="card">#FF191A1B</color>
+    <color name="panel">#FF202122</color>
+    <color name="text">#FFBFBFBF</color>
+    <color name="text2">#FF8C8C8C</color>
+    <color name="accent">#FF297AA0</color>
+    <color name="accent_text">#FF48A0C7</color>
+    <color name="chosen">#FF1D2F38</color> <!-- 22% accent on a card: accent text 4.7:1. -->
+    <color name="warning">#FFF48771</color>
+    <color name="success">#FF73C991</color>
+    <color name="glass">#B8121314</color>
+</resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's icon before its name: the launcher icon's two layers, drawn half as large again as the view, so the
+     view shows the icon's middle, as a launcher does (72 of its 108dp). For a 28dp view: 7dp past each edge. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:inset="-7dp">
+    <layer-list>
+        <item android:drawable="@drawable/ic_launcher_background" />
+        <item android:drawable="@drawable/ic_launcher_foreground" />
+    </layer-list>
+</inset>

@@ -1,0 +1,10 @@
+<!-- The pill on a row of choices' track, at the chosen one: a light wash of the accent and its edge, so it reads as
+     chosen without looking like an action button, which keeps the solid accent. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/chosen" />
+    <stroke
+        android:width="1.5dp"
+        android:color="@color/accent" />
+    <corners android:radius="24dp" />
+</shape>

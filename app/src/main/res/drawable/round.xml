@@ -1,0 +1,10 @@
+<!-- A round icon button, as the gear and the ✕: the panel's gray under the glyph, with the theme's touch
+     feedback. -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="?android:attr/colorControlHighlight">
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="@color/panel" />
+        </shape>
+    </item>
+</ripple>

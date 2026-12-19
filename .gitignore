@@ -1,0 +1,15 @@
+# Build output and caches; named .nosync so iCloud Drive skips them too.
+build.nosync/
+.gradle.nosync/
+.kotlin.nosync/
+# The default names, in case a tool ignores the settings above.
+build/
+.gradle/
+.kotlin/
+local.properties
+# Finder's folder settings, in any folder.
+.DS_Store
+# Third-party reference material (BCC's APK and strings): local only.
+/reference.nosync/
+# The release signing key's location and passwords: this machine's alone.
+keystore.properties

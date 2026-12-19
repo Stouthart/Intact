@@ -1,0 +1,5 @@
+<resources>
+    <!-- A page's head: 10dp, the row of 40dp buttons, 10dp and its 1dp line. What scrolls under a head starts a gap
+         (16dp) below it. -->
+    <dimen name="under_head">77dp</dimen>
+</resources>
