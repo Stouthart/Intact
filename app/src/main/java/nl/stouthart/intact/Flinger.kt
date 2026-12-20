@@ -36,8 +36,8 @@ private val TRACKS = Regex("""^  (\d+) Tracks\b""")
 private val SPACES = Regex("""\s+""")
 
 /**
- * The output threads and their tracks in an audio_flinger dump: of each, only what Relay reads. An input thread's
- * tracks are what's recorded: not counted.
+ * The output threads and their tracks in an audio_flinger dump: of each, only what Relay reads. Up to the first input
+ * thread, as Android lists its output threads first: an input thread's tracks are what's recorded.
  */
 fun parseFlinger(r: BufferedReader): Flinger? {
     val outputs = ArrayList<OutputThread>()
@@ -64,11 +64,11 @@ fun parseFlinger(r: BufferedReader): Flinger? {
                 tracks = ArrayList()
                 trackRows = 0
             }
-            l.startsWith("Input thread ") || l.startsWith("Record thread ") -> {
-                close()
-                trackRows = 0
+            l.startsWith("Input thread ") || l.startsWith("Record thread ") -> break
+            type != null && l.startsWith("  Output devices:") -> devices = ArrayList<String>().also { d ->
+                val m = DEVICE.toPattern().matcher(l)
+                while (m.find()) d += m.group()
             }
-            type != null && l.startsWith("  Output devices:") -> devices = DEVICE.findAll(l).map { it.value }.toList()
             count != null -> trackRows = count
             type != null && trackRows > 0 && l.startsWith("    ") -> {
                 // The table has as many rows as its first line tells, its heading aside: a row that can't be read is

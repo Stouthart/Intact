@@ -1,5 +1,6 @@
 package nl.stouthart.intact
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -64,9 +65,14 @@ class LockService : Service(), BluetoothProfile.ServiceListener {
             .build()
         try {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        } catch (e: Exception) { // Refused, e.g. Nearby devices revoked and no pairing.
+        } catch (e: Exception) { // Refused: from the background, or with Nearby devices revoked and no pairing.
             Log.w(TAG, "startForeground", e)
-            Last.save(this, false, e.message ?: getString(R.string.failed))
+            val why = when (e) {
+                is ForegroundServiceStartNotAllowedException -> getString(R.string.auto_refused)
+                is SecurityException -> getString(R.string.no_bluetooth_text)
+                else -> e.message.orEmpty()
+            }
+            Last.save(this, false, why)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -123,12 +129,12 @@ class LockService : Service(), BluetoothProfile.ServiceListener {
 
         try {
             if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-                Last.save(this, false, getString(R.string.no_bluetooth))
+                Last.save(this, false, getString(R.string.no_bluetooth_text))
                 return
             }
             val device = activeHeadphones(a2dp)
             if (device == null || !isPaired(device)) {
-                val why = getString(if (device == null) R.string.no_device else R.string.not_paired)
+                val why = getString(if (device == null) R.string.no_device_text else R.string.not_paired)
                 Last.save(this, false, why)
                 return
             }
@@ -222,8 +228,7 @@ class LockService : Service(), BluetoothProfile.ServiceListener {
         } catch (e: Exception) {
             Log.w(TAG, "Lock", e)
             // Bluetooth turned off meanwhile: said so, not what that did to the hop, as "headphones changed".
-            val why = if (adapter.isEnabled) e.message ?: getString(R.string.failed)
-            else getString(R.string.bluetooth_off)
+            val why = if (adapter.isEnabled) e.message.orEmpty() else getString(R.string.bluetooth_off)
             Last.save(this, false, why, 0, hz, q)
         } finally {
             // Only to the headphones it paused for: gone meanwhile (or Bluetooth with them), Play would start the

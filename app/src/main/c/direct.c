@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <jni.h>
 #include <link.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -46,6 +47,7 @@ static const char *const NAMES[COUNT] = {
 };
 
 static uintptr_t fn[COUNT];
+static _Atomic bool odd; // A player of a layout this file doesn't know: met once, not made again
 
 typedef void (*ctor_t)(void *self, const void *identity);
 typedef int32_t (*set16_t)(void *self, int32_t stream, uint32_t rate, uint32_t format, uint32_t mask, size_t frames,
@@ -70,6 +72,35 @@ struct track {
   void *counted; // Its reference-counted base
 };
 
+// The wanted functions one library file defines, from its symbol table: each offset checked against the file's size.
+static void symbols(const uint8_t *file, size_t size, uintptr_t base) {
+  const Elf64_Ehdr *eh = (const Elf64_Ehdr *)file;
+  if (memcmp(eh->e_ident, ELFMAG, SELFMAG) != 0 || eh->e_ident[EI_CLASS] != ELFCLASS64 ||
+      eh->e_shentsize != sizeof(Elf64_Shdr) || eh->e_shoff > size ||
+      eh->e_shnum > (size - eh->e_shoff) / sizeof(Elf64_Shdr))
+    return;
+  const Elf64_Shdr *sh = (const Elf64_Shdr *)(file + eh->e_shoff);
+  for (int s = 0; s < eh->e_shnum; s++) {
+    if (sh[s].sh_type != SHT_DYNSYM || sh[s].sh_link >= eh->e_shnum) continue;
+    const Elf64_Shdr *names = &sh[sh[s].sh_link];
+    if (sh[s].sh_offset > size || sh[s].sh_size > size - sh[s].sh_offset || names->sh_offset > size ||
+        names->sh_size == 0 || names->sh_size > size - names->sh_offset)
+      continue;
+    const Elf64_Sym *sym = (const Elf64_Sym *)(file + sh[s].sh_offset);
+    const char *str = (const char *)(file + names->sh_offset);
+    if (str[names->sh_size - 1] != '\0') continue; // Each name ends inside the table
+    size_t n = sh[s].sh_size / sizeof(Elf64_Sym);
+    for (size_t k = 0; k < n; k++) {
+      if (sym[k].st_shndx == SHN_UNDEF || sym[k].st_name >= names->sh_size) continue;
+      const char *name = str + sym[k].st_name;
+      if (name[0] != '_' || name[1] != 'Z') continue;
+      for (int i = 0; i < COUNT; i++) {
+        if (fn[i] == 0 && strcmp(name, NAMES[i]) == 0) fn[i] = base + sym[k].st_value;
+      }
+    }
+  }
+}
+
 // One loaded library: fills in the wanted functions it defines. The audio libraries and libutils.so only.
 static int scan(struct dl_phdr_info *info, size_t size, void *data) {
   const char *path = info->dlpi_name;
@@ -86,22 +117,7 @@ static int scan(struct dl_phdr_info *info, size_t size, void *data) {
   const uint8_t *file = mmap(NULL, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
   close(fd);
   if (file == MAP_FAILED) return 0;
-  const Elf64_Ehdr *eh = (const Elf64_Ehdr *)file;
-  const Elf64_Shdr *sh = (const Elf64_Shdr *)(file + eh->e_shoff);
-  for (int s = 0; s < eh->e_shnum; s++) {
-    if (sh[s].sh_type != SHT_DYNSYM) continue;
-    const Elf64_Sym *sym = (const Elf64_Sym *)(file + sh[s].sh_offset);
-    const char *str = (const char *)(file + sh[sh[s].sh_link].sh_offset);
-    size_t n = sh[s].sh_size / sizeof(Elf64_Sym);
-    for (size_t k = 0; k < n; k++) {
-      if (sym[k].st_shndx == SHN_UNDEF) continue;
-      const char *name = str + sym[k].st_name;
-      if (name[0] != '_' || name[1] != 'Z') continue;
-      for (int i = 0; i < COUNT; i++) {
-        if (fn[i] == 0 && strcmp(name, NAMES[i]) == 0) fn[i] = info->dlpi_addr + sym[k].st_value;
-      }
-    }
-  }
+  symbols(file, (size_t)st.st_size, info->dlpi_addr);
   munmap((void *)file, st.st_size);
   return 0;
 }
@@ -126,6 +142,7 @@ JNIEXPORT jboolean JNICALL Java_nl_stouthart_soplay_Direct_init(JNIEnv *env, job
 // format: 1 = 16-bit, 6 = 24-bit packed. mask: 1 = mono, 3 = stereo.
 JNIEXPORT jlong JNICALL Java_nl_stouthart_soplay_Direct_open(JNIEnv *env, jobject self, jint rate, jint format,
                                                              jint mask) {
+  if (odd) return 0;
   // The caller's identity (android::content::AttributionSourceState): pid at 8, uid at 12, the rest empty; the
   // server fills in the package from the uid.
   _Alignas(8) uint8_t who[512] = {0};
@@ -139,6 +156,7 @@ JNIEXPORT jlong JNICALL Java_nl_stouthart_soplay_Direct_open(JNIEnv *env, jobjec
   intptr_t *table = *(intptr_t **)object;
   if ((uintptr_t)table != fn[VTABLE] + 24 || table[-3] <= 0 || table[-3] > 0x3000) {
     SAY("direct: unexpected object layout"); // Left alone: its own destructor can't be trusted either
+    odd = true;
     return 0;
   }
   void *counted = (uint8_t *)object + table[-3];

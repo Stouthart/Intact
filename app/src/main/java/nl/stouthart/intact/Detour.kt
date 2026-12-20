@@ -2,8 +2,10 @@ package nl.stouthart.intact
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import java.io.DataInputStream
@@ -23,14 +25,17 @@ import nl.stouthart.soplay.silenceBytes
  * Android's mixer. Its Direct output setting, and how it stands, for the screen; DetourService does the work.
  */
 object Detour {
-    /** How it stands: off, connecting, no relay, another install's relay, refused by Android, ready. */
-    enum class State { OFF, CONNECTING, ABSENT, OLD, REFUSED, READY }
+    /**
+     * How it stands: off, connecting, no relay, another install's relay, refused by Android, ready, and with an app
+     * relayed whose output Intact can't confirm is direct, as one Android put on its mixer after all (UNCONFIRMED).
+     */
+    enum class State { OFF, CONNECTING, ABSENT, OLD, REFUSED, READY, UNCONFIRMED }
 
     @Volatile
     var state = State.OFF
         private set
 
-    /** The app whose sound plays through Intact now: its route has started. Null for none. */
+    /** The app whose sound plays through Intact now: its route started, and Intact's output opened. Null for none. */
     @Volatile
     var app: Int? = null
         private set
@@ -53,6 +58,22 @@ object Detour {
     fun want(c: Context, on: Boolean) = prefs(c).edit().putBoolean("on", on).apply()
 
     /**
+     * Intact swiped away from the recent apps while Audio relay's service ran: closed, as SoPlay is. The service ends,
+     * so the relay gives the music app back to Android's mixer and waits; Direct output stays as it was. Until the
+     * screen next shows, also past a restart, a relay that starts doesn't start the service.
+     */
+    fun closed(c: Context) = prefs(c).getBoolean("closed", false)
+
+    // Saved before this returns: Android may end the process right after a swipe.
+    @SuppressLint("ApplySharedPref")
+    internal fun close(c: Context) = prefs(c).edit().putBoolean("closed", true).commit()
+
+    /** The screen shows: open again. */
+    fun open(c: Context) {
+        if (closed(c)) prefs(c).edit().putBoolean("closed", false).apply()
+    }
+
+    /**
      * The relay has run on this device: the Audio relay card shows from then on. Told by the relay itself, as it
      * starts the service with Direct output off, or answers with Direct output on.
      */
@@ -71,13 +92,14 @@ object Detour {
     fun says(c: Context, s: State = state): String {
         val uid = app
         if (s == State.READY && uid != null) return c.getString(R.string.detour_playing, name(c, uid))
+        if (s == State.UNCONFIRMED && uid != null) return c.getString(R.string.detour_unconfirmed, name(c, uid))
         return c.getString(
             when (s) {
                 State.OFF -> R.string.off
                 State.CONNECTING -> R.string.detour_connecting
                 State.ABSENT, State.OLD -> R.string.detour_absent
                 State.REFUSED -> R.string.detour_refused
-                State.READY -> R.string.detour_ready
+                State.READY, State.UNCONFIRMED -> R.string.detour_ready
             },
         )
     }
@@ -88,8 +110,12 @@ object Detour {
         named?.let { (u, n) -> if (u == uid) return n }
         val pm = c.packageManager
         val pkg = pm.getPackagesForUid(uid)?.firstOrNull() ?: return c.getString(R.string.the_music_app)
-        return runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
-            .also { named = uid to it }
+        val label = try {
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        } catch (e: PackageManager.NameNotFoundException) {
+            pkg
+        }
+        return label.also { named = uid to it }
     }
 }
 
@@ -122,6 +148,8 @@ class DetourClient(private val context: Context) {
     private var revived = 0 // The times this route's stream was opened anew (revive)
     private var failedAt = 0L // The uptime an output last failed to open or write: not tried again for 2 s
     private var rate = 0 // The relayed app's, as the relay told it; the output's
+    private var relayed: Int? = null // The relayed app, as the relay told it: shown once its output opens
+    private val zeros = ByteBuffer.allocateDirect(MOST) // The resync delay's silence: direct buffers start as zeros
 
     @Volatile
     private var on = false
@@ -136,6 +164,11 @@ class DetourClient(private val context: Context) {
         on = true
         Detour.set(Detour.State.CONNECTING)
         thread = thread(name = "detour", isDaemon = true) {
+            try {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) // Ahead of the screen's drawing
+            } catch (e: Exception) { // Android may not let an app have it: it plays all the same
+                Log.w(TAG, "detour: priority", e)
+            }
             while (on) {
                 val wait = session()
                 if (on) LockSupport.parkNanos(this, wait * 1_000_000L)
@@ -223,11 +256,12 @@ class DetourClient(private val context: Context) {
                     if (size != 8 || !fits(r)) throw IOException("route of $size bytes, at $r Hz")
                     if (r != rate) letGo() // Opened for another rate
                     rate = r
+                    relayed = u
                     revived = 0
-                    set(Detour.State.READY, u)
                 }
                 IDLE -> {
                     letGo()
+                    relayed = null
                     set(Detour.State.READY, null)
                 }
                 PAUSE -> letGo() // As the app's own output would go to sleep; its next sound opens one again
@@ -262,7 +296,7 @@ class DetourClient(private val context: Context) {
             if (n == Output.DEAD && revive()) return false
             if (n <= 0) {
                 Log.w(TAG, "detour: write $n")
-                failedAt = SystemClock.uptimeMillis() // Not opened anew at each message, where writes keep failing
+                failed() // Not opened anew at each message, where writes keep failing
                 letGo()
                 return false
             }
@@ -293,20 +327,31 @@ class DetourClient(private val context: Context) {
         if (SystemClock.uptimeMillis() < failedAt + 2000) return null
         val o = Output.open(audio, rate, 16, 2) { !on }
         if (o == null) {
-            failedAt = SystemClock.uptimeMillis()
+            failed()
             return null
         }
         awake.acquire()
         out = o
         o.start()
         var left = silenceBytes(rate, 2, 16, RESYNC_MS)
-        val zeros = ByteBuffer.allocateDirect(MOST) // Direct buffers start as zeros
         while (left > 0 && on) { // As SoPlay's silence, which ends as the player quits
             val n = minOf(left, MOST)
             if (!put(o, zeros, n)) return null
             left -= n
         }
+        // Relaying once the output is direct. Android may put it on its mixer after all, as while another app takes
+        // the direct output meanwhile: the card says so, rather than Relaying in green.
+        set(if (o.direct) Detour.State.READY else Detour.State.UNCONFIRMED, relayed)
         return o
+    }
+
+    /**
+     * An output failed to open or write: not tried again for 2 s, and the card says Relaying no more, as nothing plays,
+     * till one opens. A pause lets go of the output too, but keeps it.
+     */
+    private fun failed() {
+        failedAt = SystemClock.uptimeMillis()
+        set(Detour.State.READY, null)
     }
 
     /**

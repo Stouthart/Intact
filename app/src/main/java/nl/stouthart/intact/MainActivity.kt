@@ -46,8 +46,14 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import java.util.Date
 import java.util.Locale
+import kotlin.math.ceil
 
 private const val LOW_BATTERY = 15 // % and below in the warning color, as Android warns about its own battery.
+// Android's broadcasts of a stream's new volume and of its mute or unmute, sent apart, and the stream they name: not
+// in the SDK, sent by the system alone.
+private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
+private const val STREAM_MUTE_CHANGED_ACTION = "android.media.STREAM_MUTE_CHANGED_ACTION"
+private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
 private const val MEDIA_QUIET_MS = 300L // Playback notices come several to a change: one read, this long after the last.
 
 private const val SETTINGS_OPEN = "settings_open" // In the screen's saved state: Settings shows, in the main page
@@ -81,7 +87,7 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
     private lateinit var meta: TextView
     private lateinit var panel: View
     private lateinit var codec: TextView
-    private lateinit var hiRes: View
+    private lateinit var hiRes: TextView
     private lateinit var play: ImageView
     private lateinit var previous: View
     private lateinit var next: View
@@ -111,6 +117,10 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
     private var directReading = false // A read of the direct output is out, one at a time.
     private var nextDirectRead: (() -> Unit)? = null // The one that waits behind it: the newest alone.
     private var displayedDirectCodecHz: Int? = null // The LDAC rate the direct line on screen was told against.
+    private var noteText: CharSequence = "" // That line without the volume, which follows it (noteLine).
+    private var volume: Int? = null // The headphones' media volume in percent, as last read; null where unknown.
+    private var volumeReading = false // A read of it is out, one at a time; a change meanwhile asks for another.
+    private var volumeAgain = false
     private var ldacRates = 0 // The rates the headphones take for LDAC, as the codec's bits; read with the codec.
     private var ldacDepths = 0 // The bit depths offered for LDAC, as the codec's bits; read with them.
     private var touched = 0 // Counts the times a Sample rate was chosen by hand: see follow().
@@ -133,8 +143,18 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
                 ACTION_BATTERY_LEVEL_CHANGED -> if (meta.shown && checkSelfPermission(BLUETOOTH_CONNECT) == PERMISSION_GRANTED) {
                     a2dp?.let { activeHeadphones(it) }?.let { line(it) }
                 }
-                else -> show()
+                else -> {
+                    show()
+                    readVolume() // Other headphones may keep another volume
+                }
             }
+        }
+    }
+
+    // The media volume changed or was muted or unmuted, by the keys, the headphones or an app: its percent read again.
+    private val volumeChanged = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            if (i.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1) == AudioManager.STREAM_MUSIC) readVolume()
         }
     }
     private val main = Handler(Looper.getMainLooper())
@@ -164,6 +184,7 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         }
     }
     private var playing: Boolean? = null // What the play button shows: playing, waiting, or no app (no button).
+    private var ldac = false // The codec is LDAC: its Hi-Res badge shows, where it fits (skips).
     private var sessionReading = false // One read of the music app's state at a time; one more if asked meanwhile.
     private var sessionAgain = false
     private var tapped = 0L // The uptime of the last Play/Pause tap here; for FRESH_MS on, see heeds().
@@ -193,7 +214,14 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         super.onCreate(b)
         uprightOnPhone()
         setContentView(R.layout.activity_main)
-        findViewById<Glass>(R.id.head).behind = findViewById(R.id.behind) // The head is glass over the cards
+        val head = findViewById<Glass>(R.id.head)
+        val behind = findViewById<Behind>(R.id.behind)
+        head.behind = behind // The head is glass over the cards
+        // TalkBack reads the head first, though it comes after the cards it's drawn over: not a whole page before it.
+        // Both are marked, as a link between views TalkBack doesn't see is dropped.
+        head.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        behind.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        head.accessibilityTraversalBefore = R.id.behind
         findViewById<View>(R.id.mark_icon).rounded(7)
         findViewById<View>(R.id.gear).setOnClickListener { settings(true) }
         for (id in listOf(R.id.close, R.id.above, R.id.mark)) {
@@ -266,12 +294,12 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
                 showLast()
             }
         }
-        fit(rates)
+        fit(rate)
         for ((i, v) in qualities.withIndex()) v.setOnClickListener { // The same: saved, never a lock.
             Quality.set(this, Quality.ALL[i])
             showLast()
         }
-        fit(qualities)
+        fit(quality)
         if (checkSelfPermission(BLUETOOTH_CONNECT) != PERMISSION_GRANTED) requestPermissions(arrayOf(BLUETOOTH_CONNECT), 0)
         appearance()
         fold(b?.getBoolean(LOCK_OPEN, true) != false, R.id.lock_header, R.id.lock_body, R.id.lock_chevron)
@@ -307,7 +335,8 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         findViewById<View>(R.id.above).apply {
             shown = settingsOpen
             isClickable = settingsOpen
-            contentDescription = toMain
+            // It goes where the icon goes, which TalkBack names so already: once is enough.
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         findViewById<View>(R.id.mark).apply {
             if (settingsOpen) setBackgroundResource(R.drawable.flat) else background = null
@@ -400,7 +429,7 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
     /**
      * The Audio relay card, once the relay has run on this device or while it is on; under its title, Off or how it
      * stands: in green only while it relays an app, in gray while it waits for one, and in the warning color where it
-     * can't work.
+     * can't work, or relays an app whose output it can't confirm is direct.
      */
     private fun detourSetting() {
         val on = Detour.wanted(this)
@@ -431,11 +460,13 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
             // The pill slides first: a new mode has Android rebuild the screen, which would cut the slide short.
             row.choose(i, slide = true) { Appearance.set(this, i) }
         }
-        fit(choices)
+        fit(row)
     }
 
-    /** A row's labels at one size: the largest, from 14 sp down to 11, at which the longest fits its share of the row. */
-    private fun fit(choices: Array<TextView>) {
+    /** A row's labels at one size: the largest, from 14 sp down to 11, at which the longest fits its share of the row,
+     * as a large font size would cut them short (past 11 sp, an ellipsis does). */
+    private fun fit(row: Choices) {
+        val choices = Array(row.childCount) { row.getChildAt(it) as TextView }
         choices[0].addOnLayoutChangeListener { v, l, _, r, _, ol, _, or, _ ->
             if (r - l == or - ol) return@addOnLayoutChangeListener // Only on a new width.
             val t = v as TextView
@@ -475,10 +506,15 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         }
         // Only a sender holding BLUETOOTH_PRIVILEGED (the Bluetooth stack) can trigger a refresh.
         registerReceiver(receiver, filter, BLUETOOTH_PRIVILEGED, null, RECEIVER_EXPORTED)
+        val volumes = IntentFilter(VOLUME_CHANGED_ACTION).apply { addAction(STREAM_MUTE_CHANGED_ACTION) }
+        registerReceiver(volumeChanged, volumes, RECEIVER_NOT_EXPORTED) // Android's own
+        readVolume()
         audio.registerAudioPlaybackCallback(playback, main)
         Detour.listeners += detourTold
         routed = Detour.app
-        // Direct output on, and its service not running, as after an update: started from here, as Android allows.
+        Detour.open(this) // Where it was swiped away: open again, so Audio relay runs again
+        // Direct output on, and its service not running, as after an update or a swipe: started from here, as Android
+        // allows.
         if (Detour.wanted(this) && Detour.state == Detour.State.OFF) {
             startForegroundService(Intent(this, DetourService::class.java))
         }
@@ -494,6 +530,7 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         gen++
         nextDirectRead = null
         unregisterReceiver(receiver)
+        unregisterReceiver(volumeChanged)
         audio.unregisterAudioPlaybackCallback(playback)
         Detour.listeners -= detourTold
         main.removeCallbacks(look)
@@ -603,7 +640,9 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
             val s = if (took < 1000) "$took ms" else "%.1f s".format(Locale.ROOT, took / 1000.0) // A point, as in a rate
             getString(R.string.last_lock, time, s)
         } else {
-            getString(R.string.last_failed, time, Last.text(this))
+            val why = Last.text(this)
+            if (why.isNullOrEmpty()) getString(R.string.last_failed_bare, time)
+            else getString(R.string.last_failed, time, why)
         }
     }
 
@@ -660,7 +699,7 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
             note.shown = knownMixer
             if (knownMixer) {
                 val mismatch = c.hz != path.hz
-                note.text = getString(R.string.mixer_at, khz(path.hz))
+                noteLine(getString(R.string.mixer_at, khz(path.hz)))
                 note.setTextColor(getColor(if (mismatch) R.color.warning else R.color.text2))
                 note.stateDescription = if (mismatch) getString(R.string.resample_if_mixed) else null
             }
@@ -674,11 +713,13 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         val top = !fixedMixer && atTopRate(hz, c.hz, ldacRates) // Resampled, and nothing to set
         val unavoidable = top || fixedMixer && hz != mixer
         val avoidable = !top && c.hz != (if (fixedMixer) mixer else hz)
-        note.text = when {
-            mixer == null -> getString(R.string.direct_at, khz(hz))
-            fixedMixer && hz != mixer -> getString(R.string.audio_mixer, khz(hz), khz(mixer))
-            else -> getString(R.string.audio_at, khz(hz))
-        }
+        noteLine(
+            when {
+                mixer == null -> getString(R.string.direct_at, khz(hz))
+                fixedMixer && hz != mixer -> getString(R.string.audio_mixer, khz(hz), khz(mixer))
+                else -> getString(R.string.audio_at, khz(hz))
+            },
+        )
         note.setTextColor(getColor(when {
             avoidable -> R.color.warning
             unavoidable -> R.color.text2
@@ -692,6 +733,42 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
             else -> R.string.resample_none
         })
         note.shown = true
+    }
+
+    /**
+     * The line under the format: [text], in its color, and after it the headphones' media volume in gray, as last
+     * read ("Direct 44.1 kHz · Vol 24%"), where it is known.
+     */
+    private fun noteLine(text: CharSequence) {
+        noteText = text
+        val v = volume?.let { getString(R.string.volume, it) } ?: return run { note.text = text }
+        note.text = SpannableString("$text · $v").apply {
+            setSpan(ForegroundColorSpan(getColor(R.color.text2)), length - v.length, length, 0)
+        }
+    }
+
+    /** The media volume read again, one dump at a time; a change meanwhile gets one more read when it is back. */
+    private fun readVolume() {
+        if (!dumpable()) return
+        if (volumeReading) {
+            volumeAgain = true
+            return
+        }
+        volumeReading = true
+        Thread {
+            val read = a2dpVolume()
+            runOnUiThread {
+                volumeReading = false
+                // Not by gen: a look at the codec, right after the screen opens, makes the codec's reads stale, not
+                // the volume.
+                if (started) {
+                    volume = read
+                    if (note.shown) noteLine(noteText)
+                }
+                if (volumeAgain && started) readVolume()
+                volumeAgain = false
+            }
+        }.start()
     }
 
     /**
@@ -792,7 +869,8 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
             showRateLabel()
         }
         codec.text = c.codecLabel
-        hiRes.shown = c.isLdac
+        ldac = c.isLdac
+        skips()
         if (!again || !c.isLdac) spec.text = specText(c.hz, c.bits, c.mode) // On LDAC, encoder() sets it.
         val path = Phone.path(this)
         ldacDepths = ldacBits(status)
@@ -933,14 +1011,20 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
     }
 
     /**
-     * Previous and Next beside Play where the codec's row has room for them after the codec and its badge, as in
-     * SoPlay's mini player; Play alone where not. The codec and the badge as laid out, the buttons by their fixed size.
+     * The codec's row, by its room: Play first, then the codec, then its Hi-Res badge where it fits beside, then
+     * Previous and Next beside Play where they fit too, as in SoPlay's mini player. The codec and the badge by their
+     * text, the buttons by their fixed size. Before the row is laid out, the badge as LDAC has it.
      */
     private fun skips() {
         fun View.margins() = (layoutParams as ViewGroup.MarginLayoutParams).let { it.marginStart + it.marginEnd }
-        fun View.taken() = if (shown) width + margins() else 0
         fun View.fixed() = layoutParams.width + margins()
-        val room = (play.parent as View).width - codec.taken() - hiRes.taken() - play.fixed()
+        fun TextView.whole() =
+            ceil(paint.measureText(text, 0, text.length)).toInt() + paddingLeft + paddingRight + margins()
+        val width = (play.parent as View).width
+        var room = width - (if (play.shown) play.fixed() else 0) - codec.whole()
+        val badge = ldac && (width == 0 || room >= hiRes.whole())
+        if (hiRes.shown != badge) hiRes.shown = badge
+        if (badge) room -= hiRes.whole()
         val show = play.shown && room >= previous.fixed() + next.fixed()
         if (previous.shown != show) {
             previous.shown = show

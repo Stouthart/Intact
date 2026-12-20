@@ -63,43 +63,50 @@
 
                         <!-- The Play/Pause button sits in this row, so the specs line below has the full width,
                              with Previous and Next beside it where the row has room (MainActivity). At its height
-                             whether it shows or not, so the panel doesn't jump when it comes or goes. -->
+                             whether it shows or not, so the panel doesn't jump when it comes or goes. Play gets its
+                             room first, the codec the rest: its badge only where both fit. -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:gravity="center_vertical"
-                            android:minHeight="48dp"
+                            android:minHeight="40dp"
                             android:orientation="horizontal">
 
-                            <TextView
-                                android:id="@+id/codec"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:textColor="@color/accent_text"
-                                android:textSize="34sp"
-                                android:textStyle="bold" />
-
-                            <!-- Green, as a lock's line; its text in the ground's color: white on the light green
-                                 (5.1:1), near-black on the dark one (9.3:1). -->
-                            <TextView
-                                android:id="@+id/hi_res"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="12dp"
-                                android:background="@drawable/badge"
-                                android:backgroundTint="@color/success"
-                                android:paddingHorizontal="10dp"
-                                android:paddingVertical="3dp"
-                                android:text="@string/hi_res"
-                                android:textColor="@color/bg"
-                                android:textSize="13sp"
-                                android:textStyle="bold"
-                                android:visibility="gone" />
-
-                            <View
+                            <LinearLayout
                                 android:layout_width="0dp"
-                                android:layout_height="0dp"
-                                android:layout_weight="1" />
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/codec"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:ellipsize="end"
+                                    android:maxLines="1"
+                                    android:textColor="@color/accent_text"
+                                    android:textSize="34sp"
+                                    android:textStyle="bold" />
+
+                                <!-- Green, as a lock's line; its text in the ground's color: white on the light
+                                     green (5.1:1), near-black on the dark one (9.3:1). -->
+                                <TextView
+                                    android:id="@+id/hi_res"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="12dp"
+                                    android:background="@drawable/badge"
+                                    android:backgroundTint="@color/success"
+                                    android:maxLines="1"
+                                    android:paddingHorizontal="10dp"
+                                    android:paddingVertical="3dp"
+                                    android:text="@string/hi_res"
+                                    android:textColor="@color/bg"
+                                    android:textSize="13sp"
+                                    android:textStyle="bold"
+                                    android:visibility="gone" />
+                            </LinearLayout>
 
                             <!-- As SoPlay's mini player: 40dp, 8dp from Play; 8dp at least from what is before. -->
                             <ImageView
@@ -115,12 +122,12 @@
                                  negative margin would have the row cut the circle's top and bottom off. -->
                             <ImageView
                                 android:id="@+id/play"
-                                android:layout_width="48dp"
-                                android:layout_height="48dp"
+                                android:layout_width="40dp"
+                                android:layout_height="40dp"
                                 android:background="@drawable/circle"
                                 android:contentDescription="@string/play"
                                 android:focusable="true"
-                                android:padding="12dp"
+                                android:padding="9dp"
                                 android:src="@drawable/ic_play"
                                 android:visibility="gone" />
 
@@ -149,7 +156,7 @@
                             android:id="@+id/note"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
+                            android:layout_marginTop="2dp"
                             android:textColor="@color/text2"
                             android:textSize="14sp"
                             android:visibility="gone" />
@@ -286,7 +293,7 @@
                             android:layout_marginTop="28dp"
                             android:text="@string/quality" />
 
-                        <!-- HIGH and MID, labeled with their kbps at the chosen rate (909/606 or 990/660). -->
+                        <!-- HIGH and MID, labeled with their kb/s at the chosen rate (909/606 or 990/660). -->
                         <nl.stouthart.intact.Choices
                             android:id="@+id/quality"
                             android:layout_width="match_parent"
@@ -311,14 +318,12 @@
                             android:enabled="false"
                             android:text="@string/lock_now" />
 
-                        <!-- How the last lock went: 10dp under its button and 15sp, as a setting's status line;
-                             centered, as it hangs under the full-width button. -->
+                        <!-- How the last lock went: 10dp under its button and 15sp, as a setting's status line. -->
                         <TextView
                             android:id="@+id/last"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="10dp"
-                            android:gravity="center_horizontal"
                             android:textColor="@color/text2"
                             android:textSize="15sp"
                             android:visibility="gone" />

@@ -15,7 +15,8 @@ private const val NOTICE = 2 // The lock's is 1
 
 /**
  * Audio relay in the foreground while it is on, so Android keeps the connection to the relay. Started by the Direct
- * output setting, by the screen while it is on, and by the relay as it starts; ends with the setting.
+ * output setting, by the screen while it is on, and by the relay as it starts; ends with the setting, and as Intact is
+ * swiped away from the recent apps (Detour.closed).
  */
 class DetourService : Service() {
     private var client: DetourClient? = null
@@ -41,9 +42,9 @@ class DetourService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        // Started by the relay with Direct output off: it has run here. The start had to come to the foreground first,
-        // and ends here.
-        if (!Detour.wanted(this)) {
+        // Started by the relay with Direct output off, or with Intact closed: it has run here. The start had to come to
+        // the foreground first, and ends here.
+        if (!Detour.wanted(this) || Detour.closed(this)) {
             Detour.see(this)
             stopSelf()
             return START_NOT_STICKY
@@ -54,6 +55,12 @@ class DetourService : Service() {
             client = DetourClient(this).also { it.start() }
         } else c.poke() // As a relay that starts starts this: connected to at once, not after the wait
         return START_STICKY
+    }
+
+    /** Intact swiped away from the recent apps: closed. The connection ends with this, and the relay waits. */
+    override fun onTaskRemoved(root: Intent?) {
+        Detour.close(this)
+        stopSelf()
     }
 
     override fun onDestroy() {

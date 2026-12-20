@@ -33,7 +33,8 @@ fun View.rounded(dp: Int) {
 
 /**
  * What it holds, one under the other, in the middle and no wider than its android:maxWidth, its own padding counted
- * in: a card doesn't stretch across a tablet's screen.
+ * in: a card doesn't stretch across a tablet's screen. A LinearLayout itself, not a frame around one: a level less
+ * for the cards' views, within lint's limit.
  */
 class Capped(context: Context, attrs: AttributeSet?) : LinearLayout(context, attrs) {
     private val widest: Int

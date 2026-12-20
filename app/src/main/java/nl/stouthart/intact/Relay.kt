@@ -18,6 +18,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.BindException
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -45,8 +46,13 @@ private const val LOOK_NS = 50_000_000L
 private const val RETRY_NS = 500_000_000L
 
 // How long the relay looks again, every 500 ms, where another app holds the direct output an app would go to: one that
-// lost the music to it lets go in a moment. Past that, only as Android tells of a player that changed.
+// lost the music to it lets go in a moment. Past that, only as Android tells of a player that changed. The same where
+// the mixer's dump keeps failing, though past that every 10 s (UNREAD_NS).
 private const val HELD_NS = 5_000_000_000L
+
+// How often the relay reads the mixer's dump again, past those 5 s, where it keeps failing: the same players may play
+// on for an album, and the mixer may answer again meanwhile.
+private const val UNREAD_NS = 10_000_000_000L
 
 // The relayed app paused a moment ago: Intact lets go of its output, as the app's own output would go to sleep, so
 // Bluetooth may change its codec meanwhile. Its stream drains first, and Android lets go of it half a second later.
@@ -245,7 +251,13 @@ object Relay {
      */
     private fun relay(players: Players, own: Int, client: Socket, input: InputStream, output: OutputStream, gone: AtomicBoolean) {
         val me = Thread.currentThread()
-        val watch = Watch(own, players::playing, players::capturable)
+        try {
+            // Ahead of the shell's other work: a late read loses sound
+            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+        } catch (e: Exception) {
+            Log.w(TAG, "relay: priority", e)
+        }
+        val watch = Watch(own, { players.playing() }, { players.capturable(it) })
         watch.relaying = me
         // Intact sends nothing after its version: the end of its connection is its end, heard here also while nothing
         // is sent, and so is anything else from it.
@@ -361,8 +373,10 @@ object Relay {
         private val own: Int,
         private val playing: () -> List<Player>,
         private val allowed: (Int) -> Boolean, // Whether an app's manifest lets Android capture it, by its uid
-        private val direct: (Int, Int) -> Boolean = ::directHere, // Whether a direct output takes a rate, in bits
+        // Whether a direct output takes a rate, in bits
+        private val direct: (Int, Int) -> Boolean = { r, b -> directHere(r, b) },
         private val flinger: () -> Flinger? = { dumpsys("media.audio_flinger") { parseFlinger(it) } },
+        private val clock: () -> Long = { System.nanoTime() },
     ) {
         /** The app whose sound goes to the capture now, and at what rate; null for none. */
         @Volatile
@@ -382,13 +396,16 @@ object Relay {
         private var judged = emptySet<Int>() // The players last judged, by their ids
         private var seen = emptySet<Int>() // The relayed app's own, last read for their rate
         private var allows = emptyMap<Int, Boolean>() // Whether each player's app may be captured, by its id
-        /** Since when the relayed app is found not playing, as System.nanoTime has it; 0 while it plays. */
+        /** Since when the relayed app is found not playing, as [clock] has it; 0 while it plays. */
         @Volatile
         var quiet = 0L
             private set
 
         private var heldFor = emptySet<Int>() // The players last judged, where another app held the direct output
-        private var heldSince = 0L // Since when, as System.nanoTime has it
+        private var heldSince = 0L // Since when, as [clock] has it
+        private var unreadFor = emptySet<Int>() // The players whose read of the mixer's dump failed last
+        private var unreadSince = 0L // Since when, as [clock] has it
+        private var unreadTill = 0L // Not read again for them before then, past the first 5 s; 0 within those
 
         /** Android's news: the players that play [now]. */
         fun told(now: List<Player>) {
@@ -399,7 +416,7 @@ object Relay {
         /**
          * Which app to relay now, as its players stand. The ns till it looks again without news of them: the rest of a
          * pause's 30 s, 50 ms for the rate of an app routed at once, 500 ms where the mixer's dump failed or another
-         * app holds the direct output, else none (Long.MAX_VALUE).
+         * app holds the direct output, 10 s where the dump keeps failing, else none (Long.MAX_VALUE).
          */
         fun look(): Long {
             // A player that started a moment ago may have stopped again since: as Android told it, where it did.
@@ -414,6 +431,7 @@ object Relay {
             allows = manifest
             val shy = media.filter { !it.capturable || !manifest.getValue(it.id) }.mapTo(HashSet()) { it.uid }
             val music = media.filter { it.uid !in shy }
+            if (music.isEmpty()) unreadFor = emptySet() // Players that play again are read again at once
             val r = route
             if (r != null) {
                 val mine = music.filter { it.uid == r.uid }
@@ -423,7 +441,8 @@ object Relay {
                     // device has a direct output for it; else the app goes back to its mixer.
                     val ids = mine.mapTo(HashSet()) { it.id }
                     if (ids != seen) {
-                        val f = read() ?: return RETRY_NS
+                        unreadWait(ids)?.let { return it }
+                        val f = read() ?: return unread(ids)
                         seen = ids
                         val rate = rateOf(f, mine.map { p -> p.pid })
                         if (rate != null && rate != r.rate) {
@@ -440,7 +459,7 @@ object Relay {
                 // Another app plays, or this one asks not to be captured: the output is let go of at once. Else after
                 // a while.
                 if (music.isEmpty() && r.uid !in shy) {
-                    val t = System.nanoTime()
+                    val t = clock()
                     if (quiet == 0L) quiet = t
                     if (t - quiet < QUIET_NS) return quiet + QUIET_NS - t
                 }
@@ -449,11 +468,12 @@ object Relay {
             }
             // The app relayed last plays again, after a pause: routed now, before it opens the track it plays on, as
             // one does once Android moved it back to its mixer. Without the mixer's dump, which takes a while: at the
-            // rate it had, and its own read at the next look, once its track plays on the capture.
+            // rate it had, and its own read at the next look, once its track plays on the capture. Not once another
+            // app played since, which may hold the direct output: that only the dump tells.
             val l = last
             if (l != null) {
-                val mine = music.filter { it.uid == l.uid }
-                if (mine.isNotEmpty() && supports(l.rate)) {
+                if (media.any { it.uid != l.uid }) last = null
+                else if (music.any { it.uid == l.uid } && supports(l.rate)) {
                     seen = emptySet()
                     quiet = 0L
                     set(l)
@@ -468,7 +488,8 @@ object Relay {
                 judged = ids
                 return Long.MAX_VALUE
             }
-            val f = read() ?: return RETRY_NS // Judged once it reads
+            unreadWait(ids)?.let { return it }
+            val f = read() ?: return unread(ids) // Judged once it reads
             judged = ids
             var taken = false
             for (p in music) {
@@ -489,7 +510,7 @@ object Relay {
                 heldFor = emptySet()
                 return Long.MAX_VALUE
             }
-            val t = System.nanoTime()
+            val t = clock()
             if (heldFor != ids) {
                 heldFor = ids
                 heldSince = t
@@ -500,7 +521,29 @@ object Relay {
         }
 
         /** The mixer's dump; null where it failed, or has no output, as while Android starts its mixer anew. */
-        private fun read() = flinger()?.takeIf { it.outputs.isNotEmpty() }
+        private fun read() = flinger()?.takeIf { it.outputs.isNotEmpty() }?.also { unreadFor = emptySet() }
+
+        /**
+         * The wait after a failed read for the players [ids]: 500 ms, for 5 s of failed reads; past that, 10 s, also
+         * as Android tells of other players meanwhile ([unreadWait]).
+         */
+        private fun unread(ids: Set<Int>): Long {
+            val t = clock()
+            if (unreadFor != ids) {
+                unreadFor = ids
+                unreadSince = t
+                unreadTill = 0L
+            }
+            if (t - unreadSince < HELD_NS) return RETRY_NS
+            unreadTill = t + UNREAD_NS
+            return UNREAD_NS
+        }
+
+        /** The rest of the 10 s before the players [ids] are read again, where the dump keeps failing; else null. */
+        private fun unreadWait(ids: Set<Int>): Long? {
+            if (ids != unreadFor || unreadTill == 0L) return null
+            return (unreadTill - clock()).takeIf { it > 0 }
+        }
 
         /** A rate the capture takes, and the device plays direct. */
         private fun supports(rate: Int) = fits(rate) && (direct(rate, 16) || direct(rate, 24))
@@ -726,18 +769,26 @@ internal fun size(from: ByteArray) = (from[1].toInt() and 0xFF shl 8) or (from[2
 /**
  * The uid of the connection to the relay from [from]'s [port] on this device, as Android's table of TCP connections
  * has it (/proc/net/tcp, or tcp6, where an IPv4 address is one mapped); null where it has none. By the address too:
- * all of 127.x.x.x is this device, so an app could connect from 127.0.0.2 by the port Intact has on 127.0.0.1.
+ * all of 127.x.x.x is this device, so an app could connect from 127.0.0.2 by the port Intact has on 127.0.0.1. Both
+ * ends whole: an IPv6 address that ends as 127.0.0.1 does isn't it. Only a connection that stands (01): one that ended
+ * a moment ago stays in the table a while, as root's (uid 0).
  */
 internal fun uidIn(table: String, from: InetAddress, port: Int): Int? {
+    if (from !is Inet4Address) return null // The relay listens on 127.0.0.1 alone
     // As the table writes an IPv4 address, its bytes the other way round: 127.0.0.1 is 0100007F.
-    val local = from.address.takeLast(4).reversed().joinToString("") { "%02X".format(it) } + ":" + hex4(port)
+    val local = from.address.reversed().joinToString("") { "%02X".format(it) } + ":" + hex4(port)
     val remote = "0100007F:" + hex4(RELAY_PORT)
     for (row in table.lineSequence()) {
         val f = row.trim().split(SPACES)
-        if (f.size > 7 && f[1].endsWith(local) && f[2].endsWith(remote)) return f[7].toIntOrNull()
+        if (f.size > 7 && f[3] == "01" && ipv4(f[1]) == local && ipv4(f[2]) == remote) return f[7].toIntOrNull()
     }
     return null
 }
+
+// tcp6 writes an IPv4 address mapped, ::ffff:127.0.0.1 as 0000000000000000FFFF00000100007F: read as tcp has it
+private const val MAPPED = "0000000000000000FFFF0000"
+
+private fun ipv4(end: String) = end.removePrefix(MAPPED)
 
 private fun hex4(n: Int) = Integer.toHexString(n).uppercase().padStart(4, '0')
 

@@ -41,6 +41,7 @@ import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 const val TAG = "Intact"
 
@@ -121,20 +122,27 @@ fun Context.detectPath(): Path? {
  * From a Bluetooth dump: true for software LDAC, whose "A2DP LDAC State" block tells the encoder's quality mode; false
  * for hardware, which leaves no block (the Astra) or one with the codec's settings alone (the Legion Tab). Null when
  * the dump can't tell: it timed out, or ended without the adapter's A2DP status line, which the S25 and the Astra both
- * print ("A2dpOffloadEnabled: true"). Any "a2dp" won't do: the feature flags at the top of every dump have it.
+ * print ("A2dpOffloadEnabled: true"). Any "a2dp" won't do: the feature flags at the top of every dump have it. Read to
+ * the end, and the last block counts: a device's name, which the adapter's part prints before it, may hold one.
  */
 fun parseSoftware(r: BufferedReader): Boolean? {
     var a2dp = false
-    var ldac = false // Inside the LDAC block
+    var ldac = false // Inside an LDAC block
+    var quality = false // The last LDAC block tells the quality mode
     while (true) {
         val l = r.readLine() ?: break
-        if (ldac && l.startsWith("  LDAC quality mode")) return true
-        ldac = l == "A2DP LDAC State:" || ldac && l.startsWith(" ")
+        if (l == "A2DP LDAC State:") {
+            ldac = true
+            quality = false
+            continue
+        }
+        ldac = ldac && l.startsWith(" ")
+        if (ldac && l.startsWith("  LDAC quality mode")) quality = true
         // dumpsys's own line when the service didn't finish: "*** SERVICE '…' DUMP TIMEOUT (2000ms) EXPIRED ***".
         if (l.startsWith("*** ") && "DUMP TIMEOUT" in l) return null
         if (!a2dp && l.trim() == "A2dpOffloadEnabled: true") a2dp = true // "false": no offload, so no evidence of it.
     }
-    return if (a2dp) false else null
+    return if (quality) true else if (a2dp) false else null
 }
 
 /** The sample rate of the mixer thread feeding A2DP, from the audio_flinger dump (~10–16 ms). */
@@ -156,6 +164,40 @@ fun parseMixerHz(r: BufferedReader): Int? {
         }
     }
     return null
+}
+
+/**
+ * The media volume on Bluetooth headphones, in percent of its range, from the audio dump; without DUMP not even
+ * tried. Stops reading after the media block, which comes early in the dump.
+ */
+fun Context.a2dpVolume() = if (dumpable()) dumpsys("audio") { parseA2dpVolume(it) } else null
+
+/**
+ * The media volume of A2DP in the audio dump's STREAM_MUSIC block, in percent of its range; 0 while muted; null
+ * without the block or an A2DP entry. Samsung writes a step and its fine level, of ten times as many ("80 (bt_a2dp):
+ * 4\36" of 15 and 150), which is the volume itself; stock Android the step alone ("80 (bt_a2dp): 4").
+ */
+fun parseA2dpVolume(r: BufferedReader): Int? {
+    if (!skipTo(r, "- STREAM_MUSIC:")) return null
+    var max = 0
+    var muted = false
+    while (true) {
+        val l = r.readLine() ?: return null
+        if (l.startsWith("- ")) return null // The next stream's block: none for A2DP in this one
+        val t = l.trim()
+        when {
+            t == "Muted: true" -> muted = true
+            t.startsWith("Max: ") -> max = t.substring(5).trim().toIntOrNull() ?: 0
+            t.startsWith("Current: ") -> {
+                val v = t.substringAfter("(bt_a2dp): ", "").substringBefore(',').trim()
+                val step = v.substringBefore('\\').toIntOrNull()
+                if (max <= 0 || step == null) return null
+                if (muted) return 0
+                val fine = v.substringAfter('\\', "").toIntOrNull()
+                return (if (fine != null) fine * 100f / (max * 10) else step * 100f / max).roundToInt().coerceIn(0, 100)
+            }
+        }
+    }
 }
 
 /**
@@ -405,7 +447,7 @@ val BluetoothCodecStatus.agreed get() = codecsSelectableCapabilities.any { it.co
 
 /** The codec status once [agreed], read again until it is, for STEP_TIMEOUT_MS at most; null if it never was. */
 fun BluetoothA2dp.agreedStatus(d: BluetoothDevice): BluetoothCodecStatus? =
-    untilAgreed({ codecStatus(d) }, { it.agreed }, SystemClock::elapsedRealtime, Thread::sleep)
+    untilAgreed({ codecStatus(d) }, { it.agreed }, { SystemClock.elapsedRealtime() }, { Thread.sleep(it) })
 
 /**
  * The first [read] that is [agreed], read again every AGREE_POLL_MS for [limitMs] at most; null if none was. [now] and
@@ -591,7 +633,7 @@ class Hop(
     @SuppressLint("MissingPermission") // Only run by LockService, after its BLUETOOTH_CONNECT check.
     fun run(): String {
         val set = Hidden.setCodecConfigPreference
-            ?: throw IllegalStateException("This phone doesn't take codec changes")
+            ?: throw IllegalStateException(ctx.getString(R.string.no_codec_changes))
         // Only a sender holding BLUETOOTH_PRIVILEGED (the Bluetooth stack) can end a wait.
         ctx.registerReceiver(
             this, IntentFilter(ACTION_CODEC_CONFIG_CHANGED), Manifest.permission.BLUETOOTH_PRIVILEGED, null,
@@ -623,7 +665,7 @@ class Hop(
                     already -> "already"
                     w.done.await(STEP_TIMEOUT_MS, TimeUnit.MILLISECONDS) -> "broadcast"
                     a2dp.codecStatus(device)?.codecConfig.matches(t) -> "status"
-                    else -> throw IllegalStateException("Step ${n + 1} not confirmed")
+                    else -> throw IllegalStateException(ctx.getString(R.string.step_unconfirmed, n + 1))
                 }
                 // On the hardware path a new rate or bit depth lands first, its quality can follow: wait for that too.
                 // At once when it's there already.

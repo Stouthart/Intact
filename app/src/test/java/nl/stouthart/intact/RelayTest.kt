@@ -47,6 +47,24 @@ class RelayTest {
     }
 
     @Test
+    fun anIpv6AddressThatEndsAs127001IsNotIt() {
+        // Another app's, ahead of Intact's: from 2001:db8::7f00:1 by Intact's port, to the relay's port at an address
+        // that ends the same
+        val v6 = "B80D012000000000000000000100007F"
+        val other = "           9: $v6:9C40 $v6:113A 01 00000000:00000000 00:00000000 00000000 10600        0 6 1 0 20 4 30 10 -1"
+        val rows = tcp6.lines()
+        val table = (rows.take(1) + other + rows.drop(1)).joinToString("\n")
+        assertEquals(10318, uidIn(table, here, 40000))
+    }
+
+    @Test
+    fun aConnectionThatEndedIsNoOnes() {
+        // Closed at once: the kernel keeps its row a while (TIME_WAIT, 06), as root's
+        val ended = tcp6.replace(" 01 00000000:00000000 00:00000000 00000000 10318", " 06 00000000:00000000 00:00000000 00000000     0")
+        assertNull(uidIn(ended, here, 40000))
+    }
+
+    @Test
     fun anIpv4TableReadsTheSame() {
         val tcp = """
               sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
@@ -163,8 +181,10 @@ class RelayTest {
     private var noDirect = emptySet<Int>() // Rates the device has no direct output for
     private var shut = emptySet<Int>() // Apps whose manifest asks not to be captured, by uid
     private var asked = 0 // How often Android was asked of an app's manifest
+    private var skipped = 0L // ns the watch's clock is ahead of the real one
     private val watch = Relay.Watch(
         10318, { players }, { uid -> asked++; uid !in shut }, { hz, _ -> hz !in noDirect }, { flinger },
+        { System.nanoTime() + skipped },
     )
 
     private fun plays(uid: Int, pid: Int, id: Int) {
@@ -237,14 +257,31 @@ class RelayTest {
         plays(10300, 8700, 1)
         flinger = dump("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP", "MIXER", 8700, 10300, 44100)
         watch.look()
+        players = listOf(Relay.Player(10300, 8700, 2, 1, capturable = false)) // Let go of at once, as it asks
+        watch.look()
+        assertNull(watch.route)
+        plays(10300, 8700, 3) // It plays again, from a new player at 96 kHz
+        assertEquals(50_000_000L, watch.look()) // Routed at once, at the rate it had: its own read 50 ms later
+        assertEquals(Route(10300, 44100), watch.route)
+        flinger = dump("AUDIO_DEVICE_OUT_REMOTE_SUBMIX", "MIXER", 8700, 10300, 96000)
+        assertEquals(Long.MAX_VALUE, watch.look())
+        assertEquals(Route(10300, 96000), watch.route)
+    }
+
+    @Test
+    fun theAppRelayedLastIsJudgedAnewOnceAnotherAppPlayed() {
+        plays(10300, 8700, 1)
+        flinger = dump("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP", "MIXER", 8700, 10300, 44100)
+        watch.look()
         plays(10400, 9000, 5) // Another app plays, on a direct output: the route ends at once
         flinger = dump("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP", "DIRECT", 9000, 10400, 96000)
         watch.look()
         assertNull(watch.route)
-        plays(10300, 8700, 2) // The app relayed last plays again, from a new player at 96 kHz
-        assertEquals(50_000_000L, watch.look()) // Routed at once, at the rate it had: its own read 50 ms later
-        assertEquals(Route(10300, 44100), watch.route)
-        flinger = dump("AUDIO_DEVICE_OUT_REMOTE_SUBMIX", "MIXER", 8700, 10300, 96000)
+        plays(10300, 8700, 2) // The app relayed last plays again, while the other, paused, keeps the direct output
+        flinger = heldBy(10400)
+        assertEquals(500_000_000L, watch.look()) // Not routed at once: its stream would land on a mixer
+        assertNull(watch.route)
+        flinger = dump("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP", "MIXER", 8700, 10300, 96000) // Let go of
         assertEquals(Long.MAX_VALUE, watch.look())
         assertEquals(Route(10300, 96000), watch.route)
     }
@@ -292,6 +329,54 @@ class RelayTest {
         flinger = dump("AUDIO_DEVICE_OUT_REMOTE_SUBMIX", "MIXER", 8700, 10300, 96000)
         watch.look()
         assertEquals(Route(10300, 96000), watch.route)
+    }
+
+    @Test
+    fun aMixerThatStaysUnreadableIsReadEvery10sAsTheSamePlayersPlayOn() {
+        plays(10300, 8700, 1)
+        flinger = null
+        assertEquals(500_000_000L, watch.look())
+        skipped += 5_000_000_000L
+        assertEquals(10_000_000_000L, watch.look()) // Past 5 s
+        flinger = dump("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP", "MIXER", 8700, 10300, 44100)
+        skipped += 1_000_000_000L
+        assertTrue(watch.look() in 1..9_000_000_000L) // Android told of a player meanwhile: not read before the 10 s
+        assertNull(watch.route)
+        skipped += 9_000_000_000L
+        assertEquals(Long.MAX_VALUE, watch.look())
+        assertEquals(Route(10300, 44100), watch.route)
+    }
+
+    @Test
+    fun theRelayedAppsNewPlayerIsReadEvery10sWhereTheMixerStaysUnreadable() {
+        plays(10300, 8700, 1)
+        flinger = dump("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP", "MIXER", 8700, 10300, 44100)
+        watch.look()
+        plays(10300, 8700, 2)
+        flinger = null
+        assertEquals(500_000_000L, watch.look())
+        skipped += 5_000_000_000L
+        assertEquals(10_000_000_000L, watch.look())
+        assertEquals(Route(10300, 44100), watch.route) // As it was, till read
+        flinger = dump("AUDIO_DEVICE_OUT_REMOTE_SUBMIX", "MIXER", 8700, 10300, 96000)
+        skipped += 10_000_000_000L
+        assertEquals(Long.MAX_VALUE, watch.look())
+        assertEquals(Route(10300, 96000), watch.route)
+    }
+
+    @Test
+    fun playersThatPlayAgainAreReadAtOnce() {
+        plays(10300, 8700, 1)
+        flinger = null
+        watch.look()
+        skipped += 5_000_000_000L
+        assertEquals(10_000_000_000L, watch.look())
+        players = emptyList()
+        watch.look()
+        plays(10300, 8700, 1)
+        flinger = dump("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP", "MIXER", 8700, 10300, 44100)
+        assertEquals(Long.MAX_VALUE, watch.look())
+        assertEquals(Route(10300, 44100), watch.route)
     }
 
     @Test

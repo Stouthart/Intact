@@ -140,6 +140,10 @@ class ParseTest {
         assertNull(parseLdac(dump(*legion)))
         // Another codec's quality line after that block isn't LDAC's.
         assertEquals(false, parseSoftware(dump(*legion, "  LDAC quality mode : HIGH")))
+        // A device's name with line breaks in it, in the adapter's part before the real block, can't pass for it.
+        val named = arrayOf("  Bonded devices:", "    XX:XX:XX:A1:B2:C3 [BR/EDR] Buds", "A2DP LDAC State:", "  LDAC quality mode : HIGH")
+        assertEquals(false, parseSoftware(dump(*named, *legion)))
+        assertEquals(true, parseSoftware(dump(*named, *ldacHigh)))
         // No offload, and no LDAC block yet: software that hasn't started its encoder, not hardware.
         assertNull(parseSoftware(dump("\t[■]: a2dp_cleanup_on_remove_device", "  A2dpOffloadEnabled: false", "  A2DP")))
         // A field that only ends in the name isn't the adapter's status line.
@@ -172,6 +176,34 @@ class ParseTest {
                 dump("Output thread 0x1, name A, tid 1, type 0 (MIXER):", "  Output devices: 0x80 (BLUETOOTH_A2DP)"),
             ),
         ) // No rate given: unknown, not 0.
+    }
+
+    @Test
+    fun theHeadphonesMediaVolumeIsReadAsAPercent() {
+        fun music(current: String, muted: Boolean = false, max: Int = 15) = dump(
+            "- STREAM_VOICE_CALL:",
+            "   Max: 5",
+            "   Current: 80 (bt_a2dp): 2",
+            "- STREAM_MUSIC:",
+            "   Muted: $muted",
+            "   Muted Internally: false",
+            "   Min: 0",
+            "   Max: $max",
+            "   streamVolume:4",
+            "   Current: $current",
+            "   Devices: speaker(2)",
+            "",
+            "- STREAM_ALARM:",
+        )
+        // The S25's own line: Samsung's fine level, 36 of 150, not its step, 4 of 15 (27%).
+        assertEquals(24, parseA2dpVolume(music("1 (earpiece): 4\\40, 2 (speaker): 4\\40, 80 (bt_a2dp): 4\\36, 4000 (usb_device): 9\\90")))
+        assertEquals(100, parseA2dpVolume(music("80 (bt_a2dp): 15\\150")))
+        assertEquals(53, parseA2dpVolume(music("2 (speaker): 5, 80 (bt_a2dp): 8"))) // Stock Android: the step, 8 of 15.
+        assertEquals(0, parseA2dpVolume(music("80 (bt_a2dp): 4\\36", muted = true)))
+        assertNull(parseA2dpVolume(music("2 (speaker): 4\\40, 4 (headset): 8\\80"))) // No A2DP: unknown, not 0.
+        assertNull(parseA2dpVolume(music("80 (bt_a2dp): 4", max = 0)))
+        assertNull(parseA2dpVolume(dump("- STREAM_MUSIC:", "   Max: 15", "- STREAM_ALARM:", "   Current: 80 (bt_a2dp): 4")))
+        assertNull(parseA2dpVolume(dump("- STREAM_RING:", "   Current: 80 (bt_a2dp): 4")))
     }
 
     private fun output(

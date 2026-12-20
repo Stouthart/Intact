@@ -32,6 +32,7 @@
     <string name="next">Next</string>
     <string name="last_lock">Last lock %1$s · took %2$s</string>
     <string name="last_failed">Last lock %1$s failed · %2$s</string>
+    <string name="last_failed_bare">Last lock %1$s failed</string> <!-- Where no reason is known. -->
 
     <string name="pair">Pair with Intact</string>
     <string name="locking">Locking…</string>
@@ -44,9 +45,16 @@
     <string name="no_dump_state">Not verified · needs the DUMP permission</string>
     <string name="switched_text">headphones changed during the lock</string> <!-- After "Last lock 21:22 failed · ". -->
     <string name="still_connecting">headphones still connecting</string> <!-- After "Last lock 21:22 failed · ". -->
+    <!-- After "Last lock 21:22 failed · ": the device card's titles, as reasons. -->
+    <string name="no_device_text">no headphones connected</string>
+    <string name="no_bluetooth_text">allow Nearby devices</string>
+    <!-- After "Last lock 21:22 failed · ": where Android offers no codec change, and where a step's change never
+         showed. -->
+    <string name="no_codec_changes">this device doesn\'t take codec changes</string>
+    <string name="step_unconfirmed">change not confirmed at step %1$d</string>
     <!-- After "Last lock 21:22 failed · ": Auto lock's. -->
     <string name="auto_refused">not allowed in the background</string>
-    <string name="no_ldac">These headphones don\'t support LDAC</string>
+    <string name="no_ldac">these headphones don\'t support LDAC</string> <!-- After "Last lock 21:22 failed · ". -->
     <string name="bluetooth_off">Bluetooth is off</string>
     <string name="bluetooth_timeout">Bluetooth didn\'t respond</string>
     <string name="pause_first">Pause playback first</string>
@@ -64,6 +72,8 @@
     <string name="detour_connecting">Connecting to the relay…</string>
     <string name="detour_ready">Ready for a music app</string>
     <string name="detour_playing">Relaying %1$s</string> <!-- The app's name: "Relaying Player". -->
+    <!-- The same, where Intact can't confirm its output is direct, as one Android put on its mixer after all. -->
+    <string name="detour_unconfirmed">Relaying %1$s · direct output not confirmed</string>
     <string name="detour_absent">Not running</string>
     <string name="detour_refused">Android refused the relay</string>
     <string name="appearance">Appearance</string>
@@ -85,6 +95,7 @@
          and music at another. -->
     <string name="mixer_at">Mixer %1$s</string>
     <string name="audio_mixer">Audio %1$s · mixer %2$s</string>
+    <string name="volume">Vol %1$d%%</string> <!-- The media volume on the headphones, after the output's rate: "Vol 24%". -->
     <!-- What the line's color says, for TalkBack. -->
     <string name="resample_none">No resampling</string>
     <string name="resample_ldac">Resampled to LDAC\'s rate</string>
@@ -92,6 +103,6 @@
     <string name="resample_top">Resampled to LDAC\'s rate, whatever is set</string>
     <string name="resample_both">Resampled by the mixer, then again for LDAC</string>
     <string name="resample_if_mixed">If audio uses the mixer, it is resampled to LDAC\'s rate</string>
-    <string name="not_paired">Pair the headphones with Intact first</string>
+    <string name="not_paired">pair the headphones with Intact first</string> <!-- After "Last lock 21:22 failed · ". -->
     <string name="no_bluetooth">Allow Nearby devices</string>
 </resources>

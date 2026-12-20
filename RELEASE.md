@@ -1,8 +1,24 @@
-<!-- 1.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 2.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 2.0 - December 2026
+
+- **Swiped away, Audio relay is closed:** swiping Intact away from the recent apps gives the relayed app back to Android's mixer and ends Audio relay's notification until Intact is opened again, with **Direct output** left on. Auto lock stays on: Android starts Intact only while the headphones are connected.
+- **The app relayed last waits its turn:** where another app played meanwhile and still holds the direct output, as a paused one may, it is no longer routed at once, which put its sound on a mixer while the card said Relaying. It goes past the mixer once that app lets go, as any app does. Relaying shows in green only once Intact's output is direct; where that isn't confirmed, as where Android put it on its mixer all the same, the card adds **direct output not confirmed**, in orange, and where the output fails, Relaying goes until one opens.
+- **Steadier relayed sound:** the relay's capture and Intact's output go before the screen's drawing and the device's other work. The relay reads the mixer's dump only as far as it needs, and one that keeps failing is tried every half second for 5 seconds, then every 10, also while the same track plays on.
+- **Play keeps its place:** on a narrow screen or at a large font size, Previous and Next give way, then the **Hi-Res** badge, and a long codec name ends in an ellipsis: Play stays whole.
+- **Large font sizes:** a choice in Lock's and Settings' rows that doesn't fit at the smallest size ends in an ellipsis, rather than lose its unit, or half a word, without a sign.
+- **TalkBack** reads the head before the page, and Intact's name on Settings once.
+- **A failed lock's reason** reads alike throughout, says "this device" on a tablet too, and a lock that fails without one no longer says `failed · Failed`. A lock Android doesn't let start says why in Intact's words, not Android's.
+- **Safer:** a Bluetooth device's name can't pass for the encoder in the dump. A relay run as root takes only a standing connection for Intact's, by both its ends whole. The native player reads a library's symbols only within its file, and on an Android whose player it doesn't know, it tries once, not at each stream, which cost memory every time.
+- **The volume:** after the output's rate, the headphones' media volume in gray, as `Direct 44.1 kHz · Vol 67%`; on Samsung by its fine volume. It follows the volume keys, and mute.
+- **Buttons:** **Pair** and **Lock now** are as wide as their word, the last lock's line under it starts where it does, and Play is as large as Previous and Next.
+- **A smaller app:** about 160 KB, from 165.
+
+Upgrading from 1.0: start the relay again after the install, as after any install.
 
 ## 1.0 - December 2026
 
