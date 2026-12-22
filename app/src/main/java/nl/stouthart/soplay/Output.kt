@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import java.nio.ByteBuffer
+import kotlin.math.roundToInt
 
 /** The platform's native player with the direct flag: direct.c. */
 object Direct {
@@ -229,6 +230,43 @@ private class WidenedOutput(private val wide: Output) : Output by wide {
 }
 
 /**
+ * The quality to ask SoDeck for a music service's track in, for where the music plays now (X-Deck-Quality, in
+ * Qobuz's numbers): 27, up to 24-bit 192 kHz, for a USB DAC that takes 24-bit 176.4 or 192 kHz as it is the way SoPlay
+ * plays to it (the direct output where direct.c knows this Android, else a bit-perfect mixer); else 7, up to 24-bit
+ * 96 kHz, the most Bluetooth's LDAC takes.
+ */
+fun serviceQuality(audio: AudioManager): String {
+    val high = try {
+        val device = audio.usbOutput() ?: return "7"
+        if (Direct.ready) {
+            directHere(176_400, 24, 2) || directHere(192_000, 24, 2)
+        } else {
+            audio.getSupportedMixerAttributes(device).any { mixer ->
+                val rate = mixer.format.sampleRate
+                (rate == 176_400 || rate == 192_000) &&
+                    mixer.bitPerfectFor(rate, AudioFormat.ENCODING_PCM_24BIT_PACKED, AudioFormat.CHANNEL_OUT_STEREO)
+            }
+        }
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "service quality: USB output", e)
+        false
+    }
+    return if (high) "27" else "7"
+}
+
+/** The USB DAC Android plays music to now, of either kind; null while the music goes elsewhere, or to more than one. */
+fun AudioManager.usbOutput(): AudioDeviceInfo? = getAudioDevicesForAttributes(MUSIC).singleOrNull()
+    ?.takeIf { it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
+
+private fun AudioMixerAttributes.bitPerfectFor(rate: Int, encoding: Int, mask: Int) =
+    mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT &&
+        format.sampleRate == rate && format.encoding == encoding && format.channelMask == mask
+
+/** Android's media volume, 0 to 100: its step of the steps it has, where the music plays now; 0 while muted. */
+fun mediaVolume(audio: AudioManager): Int =
+    (audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)).roundToInt()
+
+/**
  * What the music plays to, by the name Android has for it: a USB DAC's, the headphones'. Not the phone's own
  * speaker, which needs none; null where Android has no name.
  */
@@ -301,8 +339,11 @@ private class PublicOutput(private val track: AudioTrack, private val unset: (()
 
     override fun flush() = track.flush()
 
+    private var source: ByteBuffer? = null // The buffer written from last, and a view of it each write sets the bounds of
+    private var view: ByteBuffer? = null
+
     override fun write(buffer: ByteBuffer, offset: Int, length: Int): Int {
-        val part = buffer.duplicate()
+        val part = view?.takeIf { source === buffer } ?: buffer.duplicate().also { source = buffer; view = it }
         part.limit(offset + length).position(offset)
         val n = track.write(part, length, AudioTrack.WRITE_BLOCKING)
         return if (n == AudioTrack.ERROR_DEAD_OBJECT) Output.DEAD else n
@@ -344,12 +385,9 @@ private class PublicOutput(private val track: AudioTrack, private val unset: (()
          */
         private fun bitPerfect(audio: AudioManager, format: AudioFormat): AudioDeviceInfo? {
             return try {
-                val device = audio.getAudioDevicesForAttributes(MUSIC).singleOrNull() ?: return null
-                if (device.type != AudioDeviceInfo.TYPE_USB_DEVICE && device.type != AudioDeviceInfo.TYPE_USB_HEADSET) return null
+                val device = audio.usbOutput() ?: return null
                 val mixer = audio.getSupportedMixerAttributes(device).firstOrNull {
-                    it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT &&
-                        it.format.sampleRate == format.sampleRate && it.format.encoding == format.encoding &&
-                        it.format.channelMask == format.channelMask
+                    it.bitPerfectFor(format.sampleRate, format.encoding, format.channelMask)
                 } ?: return null
                 device.takeIf { audio.setPreferredMixerAttributes(MUSIC, it, mixer) }
             } catch (e: RuntimeException) {

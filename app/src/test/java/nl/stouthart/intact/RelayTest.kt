@@ -253,6 +253,41 @@ class RelayTest {
     }
 
     @Test
+    fun aRefusedNewRateWaitsForAnotherPlayer() {
+        plays(10300, 8700, 1)
+        flinger = dump("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP", "MIXER", 8700, 10300, 44100)
+        watch.look()
+        plays(10300, 8700, 2)
+        flinger = dump("AUDIO_DEVICE_OUT_REMOTE_SUBMIX", "MIXER", 8700, 10300, 96000)
+        watch.look()
+        val refused = Route(10300, 96000)
+        assertEquals(refused, watch.route)
+        watch.failed(refused)
+        flinger = dump("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP", "MIXER", 8700, 10300, 96000)
+        watch.look()
+        assertNull(watch.route)
+        plays(10300, 8700, 3)
+        watch.look()
+        assertEquals(refused, watch.route)
+    }
+
+    @Test
+    fun aRefusedResumeDoesNotRouteTheSamePlayerAgain() {
+        plays(10300, 8700, 1)
+        flinger = dump("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP", "MIXER", 8700, 10300, 44100)
+        watch.look()
+        players = listOf(Relay.Player(10300, 8700, 2, 1, capturable = false))
+        watch.look()
+        plays(10300, 8700, 3)
+        watch.look()
+        val refused = Route(10300, 44100)
+        assertEquals(refused, watch.route)
+        watch.failed(refused)
+        watch.look()
+        assertNull(watch.route)
+    }
+
+    @Test
     fun theAppRelayedLastPlayingAgainAtAnotherRateIsMovedToIt() {
         plays(10300, 8700, 1)
         flinger = dump("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP", "MIXER", 8700, 10300, 44100)

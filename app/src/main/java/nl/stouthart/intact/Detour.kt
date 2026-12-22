@@ -19,6 +19,7 @@ import java.util.concurrent.locks.LockSupport
 import kotlin.concurrent.thread
 import nl.stouthart.soplay.Output
 import nl.stouthart.soplay.silenceBytes
+import nl.stouthart.soplay.usbOutput
 
 /**
  * Audio relay: the music app's sound by way of the relay (Relay.kt), to the direct output at the app's own rate, past
@@ -124,9 +125,10 @@ private val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0,
 /**
  * The resync delay: the digital silence the output plays ahead of the sound each time it opens, in ms. Headphones and
  * DACs need a moment to lock onto a new stream, and what comes in that moment can crackle or be lost; with the silence
- * in front, they lock unheard.
+ * in front, they lock unheard. A USB DAC gets 500 ms.
  */
 private const val RESYNC_MS = 250
+private const val USB_RESYNC_MS = 500
 
 /**
  * A route's stream that Android lets go of is opened anew this often as such (revive), as SoPlay does a track's. Past
@@ -333,7 +335,7 @@ class DetourClient(private val context: Context) {
         awake.acquire()
         out = o
         o.start()
-        var left = silenceBytes(rate, 2, 16, RESYNC_MS)
+        var left = silenceBytes(rate, 2, 16, if (audio.usbOutput() != null) USB_RESYNC_MS else RESYNC_MS)
         while (left > 0 && on) { // As SoPlay's silence, which ends as the player quits
             val n = minOf(left, MOST)
             if (!put(o, zeros, n)) return null

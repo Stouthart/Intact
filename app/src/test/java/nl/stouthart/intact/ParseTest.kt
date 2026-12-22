@@ -349,6 +349,30 @@ class ParseTest {
         assertNull(parseMusic(dump(*playing, "*** SERVICE 'media.audio_flinger' DUMP TIMEOUT (2000ms) EXPIRED ***"), hardware = true, codecHz = 48000))
     }
 
+    // A USB DAC's outputs, of either kind (the Cayin RU7 is a USB headset to Android): read for USB alone, as the
+    // headphones' are for A2DP alone.
+    @Test
+    fun musicToAUsbDacIsReadApartFromTheHeadphones() {
+        val headset = "0x4000000 (AUDIO_DEVICE_OUT_USB_HEADSET)"
+        fun usb(r: BufferedReader) = parseMusic(r, hardware = true, codecHz = 0, device = USB_OUT)
+        val direct = usb(dump(*mixer(48000, row(48000)), *output(44100, device = headset)))
+        assertEquals(44100, direct?.hz)
+        assertTrue(direct?.direct == true)
+        val mixed = usb(dump(*mixer(48000, row(44100), device = "0x4000 (AUDIO_DEVICE_OUT_USB_DEVICE)")))
+        assertEquals(44100, mixed?.hz)
+        assertEquals(48000, mixed?.mixerHz)
+        val dacMixer = mixer(48000, row(48000), device = headset)
+        assertNull(usb(dump(*output(96000)))) // The headphones' music isn't the DAC's, nor the other way
+        assertNull(parseMusic(dump(*output(44100, device = headset)), hardware = true, codecHz = 0))
+        // Android 14's bit-perfect output, for a USB DAC alone, hands the stream on as it is: as a direct one.
+        val exact = usb(dump(*dacMixer, *output(96000, "BIT_PERFECT", device = headset)))
+        assertEquals(96000, exact?.hz)
+        assertTrue(exact?.direct == true)
+        assertNull(parseMusic(dump(*output(96000, "BIT_PERFECT")), hardware = true, codecHz = 0))
+        // A direct stream to the DAC comes first, as to the headphones, also beside its mixer that plays.
+        assertEquals(96000, usb(dump(*dacMixer, *output(96000, device = headset)))?.hz)
+    }
+
     @Test
     fun aDirectTrackMustBeMusicThatIsntPaused() {
         val mixed = mixer(48000, row(48000))

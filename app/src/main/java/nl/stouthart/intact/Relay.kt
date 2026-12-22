@@ -309,16 +309,26 @@ object Relay {
                     }
                     resting = false
                     if (want != null) {
-                        val p = Policy(want.uid, want.rate).also { policy = it }
-                        val r = p.register()
-                        if (r == null || r.state != AudioRecord.STATE_INITIALIZED) {
-                            r?.release()
+                        // A route that won't start, as where a later Android moved a name, is refused for this app
+                        // till its players change: the connection stays, rather than Intact coming back every 2 s.
+                        val failure = try {
+                            val r = Policy(want.uid, want.rate).also { policy = it }.register()
+                            record = r
+                            check(r != null && r.state == AudioRecord.STATE_INITIALIZED) { "capture not initialized" }
+                            r.startRecording()
+                            check(r.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "capture did not start" }
+                            null
+                        } catch (e: ReflectiveOperationException) {
+                            e
+                        } catch (e: RuntimeException) {
+                            e
+                        }
+                        if (failure != null) {
+                            Log.w(TAG, "relay: route", failure)
                             end()
                             watch.failed(want)
                             continue
                         }
-                        record = r
-                        r.startRecording()
                         now = want
                         header(message, ROUTE, 8)
                         ByteBuffer.wrap(message, HEADER, 8).putInt(want.rate).putInt(want.uid)
@@ -332,7 +342,11 @@ object Relay {
                     continue
                 }
                 val n = r.read(message, HEADER, at.rate / 50 * FRAME, AudioRecord.READ_BLOCKING)
-                if (n < 0) throw IOException("capture $n")
+                if (n < 0) { // The same for a capture that fails: the route ends above, as the watch names none
+                    Log.w(TAG, "relay: capture $n")
+                    watch.failed(at)
+                    continue
+                }
                 // The app paused a moment ago: its silence isn't sent, and Intact lets go of its output. The app's
                 // first sound opens one again, also before Android tells that it plays.
                 val q = watch.quiet
@@ -349,8 +363,11 @@ object Relay {
                 output.write(message, 0, HEADER + n)
             }
         } finally {
-            end() // First: the app's sound back to its mixer, whatever closing the listener does
-            news?.close()
+            try {
+                end() // First: the app's sound back to its mixer, whatever closing the listener does
+            } finally {
+                news?.close() // Also where that throws: a relay that runs on keeps no listener of a connection gone
+            }
         }
     }
 
@@ -444,13 +461,13 @@ object Relay {
                         unreadWait(ids)?.let { return it }
                         val f = read() ?: return unread(ids)
                         seen = ids
+                        judged = music.mapTo(HashSet()) { it.id } // If the capture fails, these players wait.
                         val rate = rateOf(f, mine.map { p -> p.pid })
                         if (rate != null && rate != r.rate) {
                             if (supports(rate)) set(Route(r.uid, rate))
                             else {
                                 set(null)
                                 last = null // Nor routed again at the rate it had, as it plays on
-                                judged = music.mapTo(HashSet()) { it.id }
                             }
                         }
                     }
@@ -474,6 +491,8 @@ object Relay {
             if (l != null) {
                 if (media.any { it.uid != l.uid }) last = null
                 else if (music.any { it.uid == l.uid } && supports(l.rate)) {
+                    judged = music.mapTo(HashSet()) { it.id }
+                    heldFor = emptySet()
                     seen = emptySet()
                     quiet = 0L
                     set(l)

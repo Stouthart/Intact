@@ -27,12 +27,16 @@ import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.content.res.ColorStateList
 import android.graphics.Paint
 import android.graphics.Rect
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.text.SpannableString
 import android.text.format.DateFormat
 import android.text.style.ForegroundColorSpan
@@ -47,6 +51,10 @@ import android.window.OnBackInvokedDispatcher
 import java.util.Date
 import java.util.Locale
 import kotlin.math.ceil
+import kotlin.math.roundToInt
+import nl.stouthart.soplay.mediaVolume
+import nl.stouthart.soplay.outputName
+import nl.stouthart.soplay.usbOutput
 
 private const val LOW_BATTERY = 15 // % and below in the warning color, as Android warns about its own battery.
 // Android's broadcasts of a stream's new volume and of its mute or unmute, sent apart, and the stream they name: not
@@ -55,6 +63,7 @@ private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
 private const val STREAM_MUTE_CHANGED_ACTION = "android.media.STREAM_MUTE_CHANGED_ACTION"
 private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
 private const val MEDIA_QUIET_MS = 300L // Playback notices come several to a change: one read, this long after the last.
+private const val ROUTE_QUIET_MS = 500L // A USB DAC plugged in or out: Android moves the music a moment later.
 
 private const val SETTINGS_OPEN = "settings_open" // In the screen's saved state: Settings shows, in the main page
 private const val LOCK_OPEN = "lock_open" // And the Lock card is open, which it is unless closed
@@ -63,6 +72,7 @@ private const val ADVISED_DEVICE = "advised_device" // And the advice: the headp
 private const val ADVISED_RATE = "advised_rate"
 
 private const val NOTIFY_ASKED = 1 // The request code of the question whether Intact may notify; 0 is Nearby devices'
+private const val NEARBY_ASKED = 2 // Nearby devices asked again, by Allow access: refused for good, Android's page
 
 @SuppressLint("MissingPermission") // Only called from show(), after its BLUETOOTH_CONNECT check.
 private fun BluetoothDevice.kind() = when (bluetoothClass?.deviceClass) {
@@ -75,8 +85,9 @@ private fun BluetoothDevice.kind() = when (bluetoothClass?.deviceClass) {
 }
 
 /**
- * The one screen: the device card with the current codec, Lock and Audio relay; Settings from the head's gear in their
- * place. Under a head of frosted glass, as SoPlay's and Tweakerz's.
+ * The one screen: the device card (the headphones and their current codec, or the USB DAC the music plays to), Lock
+ * and Audio relay; Settings from the head's gear in their place. Under a head of frosted glass, as SoPlay's and
+ * Tweakerz's.
  */
 class MainActivity : Activity(), BluetoothProfile.ServiceListener {
     private val adapter: BluetoothAdapter get() = getSystemService(BluetoothManager::class.java).adapter
@@ -86,6 +97,7 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
     private lateinit var name: TextView
     private lateinit var meta: TextView
     private lateinit var panel: View
+    private lateinit var codecLabel: View
     private lateinit var codec: TextView
     private lateinit var hiRes: TextView
     private lateinit var play: ImageView
@@ -95,6 +107,7 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
     private lateinit var note: TextView
     private lateinit var state: TextView
     private lateinit var pair: TextView
+    private lateinit var allow: TextView
     private lateinit var summary: TextView
     private lateinit var auto: Choices
     private lateinit var rateLabel: TextView
@@ -125,6 +138,10 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
     private var ldacDepths = 0 // The bit depths offered for LDAC, as the codec's bits; read with them.
     private var touched = 0 // Counts the times a Sample rate was chosen by hand: see follow().
     private var headphones: String? = null // The active headphones' address, once this screen has looked; else null.
+    private var usb = false // The device card shows a USB DAC, which the music plays to (showUsb), not headphones.
+    private var usbShown: Int? = null // That DAC's id; null while the card shows none.
+    private lateinit var lockFold: (Boolean) -> Unit // The Lock card opened or closed, as by a tap on its title.
+    private var lockAside = false // The Lock card was closed for a USB DAC (usbCard): it opens again for headphones.
     // The rate the music that plays asked for, and the headphones it was read for: where Sample rate stands at it,
     // for those headphones, its label says so (showRateLabel). None once a rate is chosen by hand: see follow().
     private var advice: Pair<String, Int>? = null
@@ -140,7 +157,9 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
                     main.removeCallbacks(look)
                     main.postDelayed(look, CODEC_QUIET_MS)
                 }
-                ACTION_BATTERY_LEVEL_CHANGED -> if (meta.shown && checkSelfPermission(BLUETOOTH_CONNECT) == PERMISSION_GRANTED) {
+                ACTION_BATTERY_LEVEL_CHANGED -> if (
+                    meta.shown && !usb && checkSelfPermission(BLUETOOTH_CONNECT) == PERMISSION_GRANTED
+                ) {
                     a2dp?.let { activeHeadphones(it) }?.let { line(it) }
                 }
                 else -> {
@@ -175,12 +194,33 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
     }
     private val media = Runnable { if (started) session() }
 
+    // A USB DAC plugged in or out: the device card follows, once Android moved the music. Android also tells of every
+    // device as this registers, and of the headphones gone and back at a codec change: only a DAC that came, went or is
+    // another counts, and not during a lock, whose end shows the card anew.
+    private val devices = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = moved()
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = moved()
+        private fun moved() {
+            main.removeCallbacks(rerouted)
+            main.postDelayed(rerouted, ROUTE_QUIET_MS)
+        }
+    }
+    private val rerouted = Runnable {
+        if (started && !Last.isLocking) {
+            val dac = audio.usbOutput()
+            if (dac?.id != usbShown) show(dac = dac)
+        }
+    }
+
     // Playback started, stopped or changed: a look again. With nothing playing it reads the encoder, as a dump then
     // can't make the audio skip; with music it asks only at what rate that plays, past the mixer or through it. Later
     // than the button: music takes a moment to go quiet.
     private val fresh = Runnable {
-        if (started && !Last.isLocking && (!audio.isMusicActive || dumpable() && Phone.path(this) != null)) {
-            show(again = true)
+        if (!started || Last.isLocking) return@Runnable
+        val dac = audio.usbOutput()
+        if (dac?.id != usbShown) show(dac = dac)
+        else if (!audio.isMusicActive || dumpable() && (dac != null || Phone.path(this) != null)) {
+            show(again = true, dac = dac)
         }
     }
     private var playing: Boolean? = null // What the play button shows: playing, waiting, or no app (no button).
@@ -232,6 +272,7 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         name = findViewById(R.id.name)
         meta = findViewById(R.id.meta)
         panel = findViewById(R.id.panel)
+        codecLabel = findViewById(R.id.codec_label)
         codec = findViewById(R.id.codec)
         hiRes = findViewById(R.id.hi_res)
         play = findViewById(R.id.play)
@@ -255,6 +296,8 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         note = findViewById(R.id.note)
         state = findViewById(R.id.state)
         pair = findViewById(R.id.pair)
+        allow = findViewById(R.id.allow)
+        allow.setOnClickListener { requestPermissions(arrayOf(BLUETOOTH_CONNECT), NEARBY_ASKED) }
         summary = findViewById(R.id.summary)
         auto = findViewById(R.id.auto)
         rateLabel = findViewById(R.id.rate_label)
@@ -302,7 +345,7 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         fit(quality)
         if (checkSelfPermission(BLUETOOTH_CONNECT) != PERMISSION_GRANTED) requestPermissions(arrayOf(BLUETOOTH_CONNECT), 0)
         appearance()
-        fold(b?.getBoolean(LOCK_OPEN, true) != false, R.id.lock_header, R.id.lock_body, R.id.lock_chevron)
+        lockFold = fold(b?.getBoolean(LOCK_OPEN, true) != false, R.id.lock_header, R.id.lock_body, R.id.lock_chevron)
         fold(b?.getBoolean(RELAY_OPEN) == true, R.id.relay_header, R.id.relay_body, R.id.relay_chevron)
         if (b?.getBoolean(SETTINGS_OPEN) == true) settings(true) // As it was, where Android rebuilds the screen
     }
@@ -352,9 +395,10 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
     /**
      * The Lock and Audio relay cards open and close with a tap on their title row, the whole card while closed. As
      * [saved] has it: Lock open at each start, Audio relay closed; where Android rebuilds the screen, as for a new
-     * Appearance, each as it was left.
+     * Appearance, each as it was left. What this returns opens or closes the card as a tap does, without scrolling to
+     * it.
      */
-    private fun fold(saved: Boolean, headerId: Int, bodyId: Int, chevronId: Int) {
+    private fun fold(saved: Boolean, headerId: Int, bodyId: Int, chevronId: Int): (Boolean) -> Unit {
         val header: View = findViewById(headerId)
         val body: View = findViewById(bodyId)
         val chevron: View = findViewById(chevronId)
@@ -372,14 +416,18 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
             setStartDelay(LayoutTransition.CHANGE_DISAPPEARING, 0)
         }
         var scroll: LayoutTransition.TransitionListener? = null // An open still to scroll into view.
-        header.setOnClickListener {
-            val o = !body.shown
+        fun turn(o: Boolean) {
             scroll?.let { card.layoutTransition.removeTransitionListener(it) }
             scroll = null
             open(o)
             chevron.animate().rotation(if (o) 180f else 0f).duration = MOVE_MS
+        }
+        header.setOnClickListener {
+            val o = !body.shown
+            turn(o)
             if (o) scroll = into(card) { scroll === it }.also { card.layoutTransition.addTransitionListener(it) }
         }
+        return ::turn
     }
 
     /**
@@ -485,7 +533,7 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
         out.putBoolean(SETTINGS_OPEN, settingsOpen)
-        out.putBoolean(LOCK_OPEN, findViewById<View>(R.id.lock_body).shown)
+        out.putBoolean(LOCK_OPEN, findViewById<View>(R.id.lock_body).shown || lockAside)
         out.putBoolean(RELAY_OPEN, findViewById<View>(R.id.relay_body).shown)
         advice?.let { (device, hz) ->
             out.putString(ADVISED_DEVICE, device)
@@ -510,6 +558,7 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         registerReceiver(volumeChanged, volumes, RECEIVER_NOT_EXPORTED) // Android's own
         readVolume()
         audio.registerAudioPlaybackCallback(playback, main)
+        audio.registerAudioDeviceCallback(devices, main)
         Detour.listeners += detourTold
         routed = Detour.app
         Detour.open(this) // Where it was swiped away: open again, so Audio relay runs again
@@ -532,12 +581,14 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         unregisterReceiver(receiver)
         unregisterReceiver(volumeChanged)
         audio.unregisterAudioPlaybackCallback(playback)
+        audio.unregisterAudioDeviceCallback(devices)
         Detour.listeners -= detourTold
         main.removeCallbacks(look)
         main.removeCallbacks(media)
         main.removeCallbacks(fresh)
         main.removeCallbacks(settled)
         main.removeCallbacks(refresh)
+        main.removeCallbacks(rerouted)
         tapped = 0L // Back on screen, the first read shows what is.
         Last.listeners -= refresh
         Last.notice = null
@@ -550,8 +601,16 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
     // Nearby devices: the screen anew. Allowed to notify: Audio relay's notification shows now, as its service posts it
     // anew.
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
+        val given = results.firstOrNull() == PERMISSION_GRANTED
+        // Refused for good, and Android no longer asks: its own page for the app has the switch, as in SoPlay.
+        if (
+            code == NEARBY_ASKED && results.isNotEmpty() && !given && !shouldShowRequestPermissionRationale(BLUETOOTH_CONNECT)
+        ) {
+            val page = Uri.fromParts("package", packageName, null)
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, page))
+        }
         if (code != NOTIFY_ASKED) return show()
-        if (results.firstOrNull() == PERMISSION_GRANTED && Detour.wanted(this)) {
+        if (given && Detour.wanted(this)) {
             startForegroundService(Intent(this, DetourService::class.java))
         }
     }
@@ -562,7 +621,8 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
             a2dp?.let { adapter.closeProfileProxy(A2DP, it) }
             a2dp = null
             pending = false
-            return empty(R.string.bluetooth_off)
+            val dac = audio.usbOutput()
+            return if (dac != null) show(dac = dac) else empty(R.string.bluetooth_off)
         }
         if (a2dp != null) return show()
         if (!pending) pending = adapter.getProfileProxy(this, this, A2DP)
@@ -603,6 +663,7 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
 
     /** What a lock sends: the rate, the depth as the headphones' codecs were last read, and the quality's bitrate. */
     private fun summarize(p: Path?, hz: Int, q: Long) {
+        if (usb) return // A USB DAC plays: the line says there are no headphones (usbCard)
         val s = if (p?.hardware == true) R.string.lock_summary_direct else R.string.lock_summary_hop
         summary.text = getString(s, khz(hz), lockDepth(ldacDepths), getString(R.string.kbps, Quality.kbps(q, hz)))
     }
@@ -661,9 +722,10 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
      * The device line: the headphones' kind in blue, then their battery as they report it, in the warning color when
      * low.
      */
-    private fun line(d: BluetoothDevice) {
-        val kind = getString(d.kind())
-        val level = d.battery()
+    private fun line(d: BluetoothDevice) = line(getString(d.kind()), d.battery())
+
+    /** A device's line: its [kind] in blue, then its battery [level] where it tells one. */
+    private fun line(kind: String, level: Int?) {
         val battery = level?.let { getString(R.string.battery, it) }
         meta.text = SpannableString(listOfNotNull(kind, battery).joinToString(" · ")).apply {
             setSpan(ForegroundColorSpan(getColor(R.color.accent_text)), 0, kind.length, 0)
@@ -713,13 +775,7 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         val top = !fixedMixer && atTopRate(hz, c.hz, ldacRates) // Resampled, and nothing to set
         val unavoidable = top || fixedMixer && hz != mixer
         val avoidable = !top && c.hz != (if (fixedMixer) mixer else hz)
-        noteLine(
-            when {
-                mixer == null -> getString(R.string.direct_at, khz(hz))
-                fixedMixer && hz != mixer -> getString(R.string.audio_mixer, khz(hz), khz(mixer))
-                else -> getString(R.string.audio_at, khz(hz))
-            },
-        )
+        noteLine(rateLine(music, fixedMixer))
         note.setTextColor(getColor(when {
             avoidable -> R.color.warning
             unavoidable -> R.color.text2
@@ -736,12 +792,26 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
     }
 
     /**
+     * What [music] plays at: past the mixer, or through it, which names its own rate where it is [fixed] (a hardware
+     * path's) and differs.
+     */
+    private fun rateLine(music: Music, fixed: Boolean): String {
+        val mixer = music.mixerHz
+        return when {
+            mixer == null -> getString(R.string.direct_at, khz(music.hz))
+            fixed && music.hz != mixer -> getString(R.string.audio_mixer, khz(music.hz), khz(mixer))
+            else -> getString(R.string.audio_at, khz(music.hz))
+        }
+    }
+
+    /**
      * The line under the format: [text], in its color, and after it the headphones' media volume in gray, as last
-     * read ("Direct 44.1 kHz · Vol 24%"), where it is known.
+     * read ("Direct 44.1 kHz · Vol 24%"), where it is known; a USB DAC's, as Android has it, at once.
      */
     private fun noteLine(text: CharSequence) {
         noteText = text
-        val v = volume?.let { getString(R.string.volume, it) } ?: return run { note.text = text }
+        val percent = if (usb) mediaVolume(audio) else volume
+        val v = percent?.let { getString(R.string.volume, it) } ?: return run { note.text = text }
         note.text = SpannableString("$text · $v").apply {
             setSpan(ForegroundColorSpan(getColor(R.color.text2)), length - v.length, length, 0)
         }
@@ -749,6 +819,7 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
 
     /** The media volume read again, one dump at a time; a change meanwhile gets one more read when it is back. */
     private fun readVolume() {
+        if (usb) return run { if (note.shown) noteLine(noteText) } // Android's own, with no dump
         if (!dumpable()) return
         if (volumeReading) {
             volumeAgain = true
@@ -802,14 +873,26 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         nextDirectRead = null
     }
 
-    /** Bluetooth off, no headphones, or no permission: only the message in the device card. */
-    private fun empty(message: Int) {
-        gen++ // A read still out would show a codec under this message.
+    /**
+     * The headphones the card showed, let go of: a read still out counts for nothing, and no advice stands for them.
+     */
+    private fun forget() {
+        gen++ // A read still out would show a codec under what shows now.
         nextDirectRead = null
         config = null // Nor may a second read queued behind it.
+        displayedDirectCodecHz = null
         headphones = null
         advice = null
         showRateLabel()
+    }
+
+    /**
+     * Bluetooth off, no headphones, or no permission: only the message in the device card; for the permission, Allow
+     * access, which asks again.
+     */
+    private fun empty(message: Int) {
+        forget()
+        usbCard(false)
         name.setText(message)
         // Nothing to lock, as with Bluetooth off, in the warning color; a request (Allow Nearby devices) stays plain.
         name.setTextColor(getColor(if (message == R.string.no_bluetooth) R.color.text else R.color.warning))
@@ -817,11 +900,12 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         panel.shown = false
         state.shown = false
         pair.shown = false
+        allow.shown = message == R.string.no_bluetooth
         enable(lock, false)
     }
 
     /** [again]: a look after a codec change, which leaves the state and format as they are until the new ones are in. */
-    private fun show(again: Boolean = false) {
+    private fun show(again: Boolean = false, dac: AudioDeviceInfo? = audio.usbOutput()) {
         // The Lock card first, which needs no Bluetooth: a lock's result shows also with the proxy gone, as when
         // Bluetooth went off during the lock.
         showLast()
@@ -831,7 +915,16 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         lock.setText(if (locking) R.string.locking else R.string.lock_now)
         main.removeCallbacks(refresh)
         if (locking) main.postDelayed(refresh, Last.lockLeft)
-        val a = a2dp ?: return
+        dac?.let { return showUsb(it, again) } // Needs no Bluetooth
+        // A USB DAC just gone, and no proxy: not its card meanwhile. Bluetooth off says so (connect); else the proxy's
+        // answer fills the card.
+        val a = a2dp ?: return run {
+            if (usb) {
+                empty(R.string.no_device)
+                connect()
+            }
+        }
+        usbCard(false)
         gen++
         main.removeCallbacks(look) // This reads all that a look still waiting would: a lock's own notices queue one.
         nextDirectRead = null
@@ -847,6 +940,7 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         name.text = d.name ?: d.address
         name.setTextColor(getColor(R.color.text))
         line(d)
+        allow.shown = false
 
         val paired = isPaired(d)
         pair.shown = !paired
@@ -898,6 +992,93 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         // report is the same, else the report alone; it's read again once playback stops (see fresh).
         if (active) return encoder(LastRead.get(this, d.address, c.reported(ldacDepths)), c, cached = true)
         read()
+    }
+
+    /**
+     * A USB DAC that the music plays to, in the headphones' place: its name, USB where a codec stands, Play, Previous
+     * and Next, and the line of what plays to it with the volume. Nothing of Bluetooth's: no pairing, no lock state,
+     * no Lock, its card closed meanwhile (usbCard). [again]: a look while music plays, which keeps the line until the
+     * new one is read.
+     */
+    private fun showUsb(device: AudioDeviceInfo, again: Boolean) {
+        val sameDevice = usbShown == device.id
+        forget()
+        main.removeCallbacks(look)
+        usbCard(true)
+        usbShown = device.id
+        name.text = outputName(audio) ?: getString(R.string.usb_audio)
+        name.setTextColor(getColor(R.color.text))
+        line(getString(R.string.usb_dac), null)
+        allow.shown = false
+        panel.shown = true
+        codec.setText(R.string.usb)
+        ldac = false
+        skips()
+        state.shown = false
+        pair.shown = false
+        enable(lock, false)
+        if (!started || !dumpable() || !audio.isMusicActive) return run { note.shown = false }
+        if (!again || !sameDevice) note.shown = false
+        val g = gen
+        nextDirectRead = { readUsb(g) }
+        readNextDirect()
+    }
+
+    /**
+     * The device card as a USB DAC's ([on]) or the headphones': a USB DAC has no codec to name, nor its format; the
+     * line then stands under the buttons' row, at the room the format's line has there. The Lock card, which is for
+     * headphones, closes meanwhile where it was open, says No headphones connected, and has no chevron, as no tap opens
+     * it; it opens again after where it was open. The headphones' volume, not followed meanwhile, is read again.
+     */
+    private fun usbCard(on: Boolean) {
+        if (!on) usbShown = null
+        if (usb == on) return
+        usb = on
+        if (on && findViewById<View>(R.id.lock_body).shown) {
+            lockAside = true
+            lockFold(false)
+        } else if (!on && lockAside) {
+            lockAside = false
+            lockFold(true)
+        }
+        // Closed meanwhile, with no chevron, and no tap opens it; its line says why. After, what the next lock sets.
+        findViewById<View>(R.id.lock_chevron).shown = !on
+        findViewById<View>(R.id.lock_header).isClickable = !on
+        if (on) summary.setText(R.string.no_device)
+        else Phone.path(this).let { summarize(it, Rate.target(this, it), Quality.target(this)) }
+        if (!on) readVolume()
+        codecLabel.shown = !on
+        spec.shown = !on
+        (note.layoutParams as ViewGroup.MarginLayoutParams).topMargin =
+            (resources.displayMetrics.density * if (on) 8 else 2).roundToInt()
+        note.requestLayout()
+    }
+
+    /** What plays to the USB DAC, read as the headphones' music is: one dump at a time, shown unless outdated. */
+    private fun readUsb(g: Int) {
+        directReading = true
+        Thread {
+            val read = usbMusic()
+            runOnUiThread {
+                directReading = false
+                if (started && g == gen) usbNote(read?.takeIf { audio.isMusicActive })
+                readNextDirect()
+            }
+        }.start()
+    }
+
+    /**
+     * The line under USB: the music's rate, in green past the mixer or through one at that rate, in gray where the
+     * mixer resamples it, which no lock changes (Audio relay's Direct output takes a music app past it). Nothing
+     * while nothing can be told.
+     */
+    private fun usbNote(music: Music?) {
+        if (music == null) return run { note.shown = false }
+        val resampled = music.mixerHz.let { it != null && it != music.hz }
+        noteLine(rateLine(music, fixed = true))
+        note.setTextColor(getColor(if (resampled) R.color.text2 else R.color.success))
+        note.stateDescription = getString(if (resampled) R.string.resample_mixer else R.string.resample_none)
+        note.shown = true
     }
 
     private fun readNextDirect() {

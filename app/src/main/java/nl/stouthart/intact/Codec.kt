@@ -215,26 +215,38 @@ class Music(val hz: Int, val mixerHz: Int? = null) {
 fun Context.music(hardware: Boolean, codecHz: Int): Music? =
     if (dumpable()) dumpsys("media.audio_flinger") { parseMusic(it, hardware, codecHz) } else null
 
+/** The output names in the audio_flinger dump that music reads for: the headphones', and a USB DAC's of either kind. */
+const val A2DP_OUT = "BLUETOOTH_A2DP"
+const val USB_OUT = "AUDIO_DEVICE_OUT_USB_"
+
 /**
- * What plays to A2DP in an audio_flinger dump. On a [hardware] path a stream on a direct output comes first: the one
- * direct thread that is awake with a track that plays (a direct thread stays in the dump while its app is paused).
- * One that can't be told for sure, as two that play, or one without a rate, gives nothing at all, rather than the
- * mixer's audio in its place: Sample rate follows what this gives. Without a direct stream, the audio on the one
- * mixer thread that plays to A2DP: at whatever rate that mixer runs on a hardware path, which is read with it, and
- * only at [codecHz], LDAC's rate, on a software path, where the mixer follows the codec. Its tracks that play count
- * by what they are, as Android sorts sound: media first, then a game, then an app that names no usage; not a
- * notification, a ringtone or a call, nor a sound loaded whole, which isn't music, nor a track that is paused, which
- * Android may list as playing for a moment more. Nothing with two such threads, with tracks of one kind at different
- * rates, with a table that doesn't hold as many playing tracks as the thread tells, or from a dump its timeout cut
- * short before the input threads. A thread's part runs to the next thread's first line, not to the next line from the
- * first column: the phone's own audio layer writes such lines inside it. Each fact counts as first told, as what
- * follows the last thread isn't its own.
+ * The audio that plays to a USB DAC now, as [music] reads it for the headphones: past the mixer on a direct output, or
+ * through a mixer of its own rate, as on a hardware path. Without DUMP not even tried.
  */
-fun parseMusic(r: BufferedReader, hardware: Boolean, codecHz: Int): Music? {
+fun Context.usbMusic(): Music? = if (!dumpable()) null else dumpsys("media.audio_flinger") {
+    parseMusic(it, hardware = true, codecHz = 0, device = USB_OUT)
+}
+
+/**
+ * What plays to A2DP ([device]; a USB DAC with [USB_OUT]) in an audio_flinger dump. On a [hardware] path a stream on a
+ * direct output comes first: the one direct thread that is awake with a track that plays (a direct thread stays in the
+ * dump while its app is paused). One that can't be told for sure, as two that play, or one without a rate, gives
+ * nothing at all, rather than the mixer's audio in its place: Sample rate follows what this gives. Without a direct
+ * stream, the audio on the one mixer thread that plays to A2DP: at whatever rate that mixer runs on a hardware path,
+ * which is read with it, and only at [codecHz], LDAC's rate, on a software path, where the mixer follows the codec. Its
+ * tracks that play count by what they are, as Android sorts sound: media first, then a game, then an app that names no
+ * usage; not a notification, a ringtone or a call, nor a sound loaded whole, which isn't music, nor a track that is
+ * paused, which Android may list as playing for a moment more. Nothing with two such threads, with tracks of one kind
+ * at different rates, with a table that doesn't hold as many playing tracks as the thread tells, or from a dump its
+ * timeout cut short before the input threads. A thread's part runs to the next thread's first line, not to the next
+ * line from the first column: the phone's own audio layer writes such lines inside it. Each fact counts as first told,
+ * as what follows the last thread isn't its own.
+ */
+fun parseMusic(r: BufferedReader, hardware: Boolean, codecHz: Int, device: String = A2DP_OUT): Music? {
     var direct = false
     var mixer = false // Inside a mixer thread's part
     var awake: Boolean? = null
-    var a2dp: Boolean? = null
+    var ours: Boolean? = null // The thread plays to [device]
     var hz: Int? = null
     var told: Int? = null // The tracks that play, as the thread tells above its table; -1 where it lists some apart
     var seen = 0 // Those found in the table
@@ -250,14 +262,14 @@ fun parseMusic(r: BufferedReader, hardware: Boolean, codecHz: Int): Music? {
         val l = r.readLine()
         if (l == null || l.isNotEmpty() && !l[0].isWhitespace() && " thread 0x" in l) {
             val music = if (media != 0) media else if (game != 0) game else plain
-            if (a2dp == true && direct && awake != false && told != 0) {
+            if (ours == true && direct && awake != false && told != 0) {
                 if (!live || awake != true || seen != told || music < 0) return null
                 if (music > 0) {
                     if (directHz != null || hz == null || hz <= 0) return null
                     directHz = hz
                 }
             }
-            if (a2dp == true && live && mixer && awake == true && (hardware || hz == codecHz)) {
+            if (ours == true && live && mixer && awake == true && (hardware || hz == codecHz)) {
                 if (seen != told || music < 0) mixedUnclear = true
                 else if (music > 0) {
                     if (mixed != null || hz == null || hz <= 0) mixedUnclear = true
@@ -267,11 +279,13 @@ fun parseMusic(r: BufferedReader, hardware: Boolean, codecHz: Int): Music? {
             // Output threads come first: from the first input thread on, nothing in the dump is theirs.
             if (l == null || l.startsWith("Input thread ")) break
             val output = l.startsWith("Output thread ")
-            direct = hardware && output && l.endsWith("(DIRECT):")
+            // A USB DAC's bit-perfect output (Android 14 on) hands one stream on as it is, as a direct output does.
+            direct = hardware && output &&
+                (l.endsWith("(DIRECT):") || device == USB_OUT && l.endsWith("(BIT_PERFECT):"))
             mixer = output && l.endsWith("(MIXER):")
             live = true
             awake = null
-            a2dp = null
+            ours = null
             hz = null
             told = null
             seen = 0
@@ -282,12 +296,12 @@ fun parseMusic(r: BufferedReader, hardware: Boolean, codecHz: Int): Music? {
             continue
         }
         if (l.startsWith("*** ") && "DUMP TIMEOUT" in l) return null
-        if (!direct && !mixer || a2dp == false) continue // Nor the rest of a thread that doesn't play to A2DP
+        if (!direct && !mixer || ours == false) continue // Nor the rest of a thread that doesn't play to [device]
         when {
             l == "  Thread may be deadlocked" -> live = false
             awake == null && l.startsWith("  Standby: ") -> awake = l == "  Standby: no"
             hz == null && l.startsWith("  Sample rate: ") -> hz = l.substring(15).substringBefore(' ').toIntOrNull() ?: 0
-            a2dp == null && l.startsWith("  Output devices:") -> a2dp = "BLUETOOTH_A2DP" in l
+            ours == null && l.startsWith("  Output devices:") -> ours = device in l
             l == "  The following tracks are in the active list but not in the track list" -> told = -1
             told == null -> told = activeTracks(l)
             rows == null -> rows = told > 0 && l.trimStart().startsWith("Type ") // The table's header, right below.

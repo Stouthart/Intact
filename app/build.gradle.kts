@@ -24,7 +24,8 @@ val native = tasks.register<Exec>("native") {
     doFirst { lib.get().asFile.parentFile.mkdirs() }
     commandLine(
         clang.path, "--target=aarch64-linux-android34", "-shared", "-fPIC", "-O2", "-Wall", "-Wextra",
-        "-Wno-unused-parameter", "-Wl,-s", "-o", lib.get().asFile.path, source.asFile.path, "-llog",
+        "-Wno-unused-parameter", "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2", // as the NDK's own builds are
+        "-Wl,-s", "-o", lib.get().asFile.path, source.asFile.path, "-llog",
     )
 }
 tasks.named("preBuild") { dependsOn(native) }
@@ -37,8 +38,8 @@ android {
         applicationId = "nl.stouthart.intact"
         minSdk = 34 // Android 14; tested on 16 (RedMagic Astra) and 17 (S25 Edge, Legion Tab).
         targetSdk = 37
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "2.1"
     }
 
     sourceSets {

@@ -27,7 +27,8 @@
                 android:paddingTop="@dimen/under_head"
                 android:paddingBottom="16dp">
 
-                <!-- Device card: the headphones, their codec, and how it stands. The app's icon is in the head. -->
+                <!-- Device card: the headphones, their codec, and how it stands; or the USB DAC the music plays to.
+                     The app's icon is in the head. -->
                 <LinearLayout style="@style/Card">
 
                     <!-- The headphones' name, as a card's title. -->
@@ -46,7 +47,7 @@
                         android:visibility="gone" />
 
                     <!-- Current codec; everything that needs Bluetooth starts hidden or grayed until show() fills
-                         it. -->
+                         it. For a USB DAC, USB in the codec's place, without its label and format (showUsb). -->
                     <LinearLayout
                         android:id="@+id/panel"
                         android:layout_width="match_parent"
@@ -58,6 +59,7 @@
                         android:visibility="gone">
 
                         <TextView
+                            android:id="@+id/codec_label"
                             style="@style/Label"
                             android:text="@string/current_codec" />
 
@@ -177,6 +179,15 @@
                         style="@style/Button"
                         android:layout_marginTop="20dp"
                         android:text="@string/pair"
+                        android:visibility="gone" />
+
+                    <!-- Where Nearby devices was refused: asks again, or opens Android's page for Intact, as SoPlay's
+                         Allow access. -->
+                    <TextView
+                        android:id="@+id/allow"
+                        style="@style/Button"
+                        android:layout_marginTop="20dp"
+                        android:text="@string/allow_access"
                         android:visibility="gone" />
                 </LinearLayout>
 

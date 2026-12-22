@@ -3,6 +3,9 @@
 
     <string name="audio">Audio device</string>
     <string name="headphones">Headphones</string>
+    <string name="usb">USB</string> <!-- Where the codec stands, for a USB DAC the music plays to. -->
+    <string name="usb_dac">USB DAC</string> <!-- Its kind, under its name, as the headphones' kind. -->
+    <string name="usb_audio">USB audio</string> <!-- Its name, where Android has none for it, as Audio device. -->
     <string name="headset">Headset</string>
     <string name="speaker">Speaker</string>
     <string name="hifi">Hi-Fi audio</string> <!-- A DAC or receiver. -->
@@ -16,7 +19,7 @@
     <string name="checked_state">%1$s · checked %2$s</string> <!-- While music plays: the encoder as last read, at that time. -->
     <string name="playing_state">Not verified · checked when playback stops</string>
 
-    <string name="lock_title">Lock</string>
+    <string name="lock_title">LDAC Lock</string>
     <string name="lock_summary_hop">AAC → LDAC %1$s %2$d-bit · %3$s</string> <!-- %2$d: 24 or 32; %3$s: the bitrate, "909 kb/s". -->
     <string name="lock_summary_direct">LDAC %1$s %2$d-bit · %3$s</string>
     <string name="auto_mode">Auto lock</string>
@@ -104,5 +107,6 @@
     <string name="resample_both">Resampled by the mixer, then again for LDAC</string>
     <string name="resample_if_mixed">If audio uses the mixer, it is resampled to LDAC\'s rate</string>
     <string name="not_paired">pair the headphones with Intact first</string> <!-- After "Last lock 21:22 failed · ". -->
-    <string name="no_bluetooth">Allow Nearby devices</string>
+    <string name="no_bluetooth">Intact needs Nearby devices</string>
+    <string name="allow_access">Allow access</string> <!-- As SoPlay's -->
 </resources>
