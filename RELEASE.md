@@ -1,8 +1,25 @@
-<!-- 2.1 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 2.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 2.2 - December 2026
+
+- **Only to headphones or a DAC:** the relay leaves music that plays to the built-in speaker on Android's mixer, and the card says **Waiting for headphones or a DAC** meanwhile. It notices a move between the speaker and headphones or a DAC also where the music app keeps the same player.
+- **No more 8 kHz:** the relay takes an app only at a rate Android's capture lists. Before, music at 88.2 kHz could play at 8 kHz on a Legion Tab.
+- **Headphones gone, music paused:** as the headphones disconnect during a relay, Android tells the music app, which pauses, as it does without the relay.
+- **The relay keeps up with the app:** it takes an app whose track opens up to 5 seconds after the app says it plays, follows the player to the next track's rate, also after a pause, and leaves the app to Android where the device has no direct output at that rate. Where the sound has fallen behind, it catches up in one step, without a blip.
+- **Relaying stays true:** the card looks again every five seconds as the app plays, so a change of the output's rate, as the headphones' codec set to another rate, shows within five seconds: **Relaying** in green only while the output is direct.
+- **Gaps are counted:** where Intact's output runs out of sound while it relays, the card says how often, in orange after the app's name, as `Relaying Spotify · 2 underruns`. The count goes on across pauses and starts over where the relay starts again, as for another app or another rate.
+- **Auto lock:** a rate that didn't hold isn't tried again on the same connection, the first lock after a restart goes to the rate the card shows, and the device stays awake for a lock, for 30 seconds at most, so music paused for it plays on.
+- **A failed lock says where the headphones ended up,** as `ended on LDAC 44.1 kHz 24-bit · Stereo · 330 kb/s`.
+- **In plain words:** `Relay not running`, `Pairing failed`, and `Not verified · checked after playback`, which fits on one line.
+- **A steady screen:** the cards keep their place while a lock's result is read, and the output's line waits until what plays is read; a tablet turned, or a window resized, keeps the screen as it is; a tap on a notification comes back to the open screen; and a tablet turns with you after a split screen, too.
+- **TalkBack** reads the LDAC Lock card without "collapsed" while the music plays to a USB DAC, as no tap opens it.
+- **The size:** about 175 KB.
+
+Upgrading from 2.1: start the relay again after the install, as after any install.
 
 ## 2.1 - December 2026
 

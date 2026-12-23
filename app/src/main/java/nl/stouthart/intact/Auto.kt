@@ -86,7 +86,8 @@ class AutoService : CompanionDeviceService(), BluetoothProfile.ServiceListener {
     private val audio get() = getSystemService(AudioManager::class.java)
     private val present = HashSet<Int>() // The pairings Android told of as connected, by its id for them
     private val looked = HashSet<String>() // Headphones looked at since they connected, by address
-    private var tried: Pair<String, Int>? = null // The headphones and the rate the last lock from here aimed at
+    private val tried = HashMap<String, MutableSet<Int>>() // The rates tried on each connection
+    private var pending: Pair<String, Int>? = null // The last lock, which may have been refused before trying
     private val retried = HashSet<String>() // Headphones whose refused lock went again since they connected: once
     private val toggled = Runnable { if (AutoMode.on(this)) start() else stop() }
     private var a2dp: BluetoothA2dp? = null
@@ -161,7 +162,8 @@ class AutoService : CompanionDeviceService(), BluetoothProfile.ServiceListener {
         if (address != null) {
             looked.removeAll { it.equals(address, ignoreCase = true) }
             retried.removeAll { it.equals(address, ignoreCase = true) }
-            if (tried?.first.equals(address, ignoreCase = true)) tried = null
+            tried.keys.removeAll { it.equals(address, ignoreCase = true) }
+            if (pending?.first.equals(address, ignoreCase = true)) pending = null
         }
         // On, as long as a paired pair is connected, also one Android didn't tell of (connected before the app
         // restarted); Android unbinds this once none is.
@@ -185,7 +187,8 @@ class AutoService : CompanionDeviceService(), BluetoothProfile.ServiceListener {
         a2dp = null
         looked.clear()
         retried.clear()
-        tried = null
+        tried.clear()
+        pending = null
     }
 
     override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
@@ -228,7 +231,9 @@ class AutoService : CompanionDeviceService(), BluetoothProfile.ServiceListener {
                 if (retried.none { it.equals(who, ignoreCase = true) }) {
                     retried += who
                     looked.removeAll { it.equals(who, ignoreCase = true) }
-                    if (tried?.first.equals(who, ignoreCase = true)) tried = null
+                    pending?.takeIf { it.first.equals(who, ignoreCase = true) }?.let { (device, hz) ->
+                        tried[device]?.remove(hz)
+                    }
                 }
             }
             val first = d.address !in looked
@@ -260,12 +265,15 @@ class AutoService : CompanionDeviceService(), BluetoothProfile.ServiceListener {
             Rate.set(this, to)
             Last.changed(this) // An open screen's Sample rate slides there.
         }
-        if (to != null && r?.hz == to) tried = null // LDAC stands at the music's rate: a lock there may go again later.
+        // LDAC stands at the music's rate, as after a lock that held: one there may go again later. Not one that failed
+        // at another rate.
+        val rates = tried.getOrPut(address) { HashSet() }
+        if (to != null && r?.ldac == true && r.hz == to) rates.remove(to)
         looked += address
-        val last = tried?.takeIf { it.first == address }?.second
-        val hz = autoLock(first, r, Rate.target(this, path), Quality.target(this), path?.hardware == true, to, last)
+        val hz = autoLock(first, r, Rate.target(this, path), Quality.target(this), path?.hardware == true, to, rates)
             ?: return
-        tried = address to hz
+        rates += hz
+        pending = address to hz
         Last.locking()
         Last.changed(this)
         try {

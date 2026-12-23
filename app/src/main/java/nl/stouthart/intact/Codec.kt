@@ -589,13 +589,12 @@ fun verdict(e: Encoder?, r: Reported?, hz: Int, q: Long, hardware: Boolean, dump
  * Sample rate's, unless the report [r] says LDAC holds there already, as far as a report alone can tell ([verdict]
  * without the encoder): the rate and depth, and on a [hardware] path the quality too. A connection sets LDAC up anew,
  * so it doesn't then, but a look again on the same connection, as after Android started the app again, may find it.
- * Later: [to], the rate Sample rate followed the music to, where LDAC is on at another rate, unless it is [tried], the
- * rate the last lock from Auto lock aimed at, which may have failed: a lock may pause the music, so not again and
- * again.
+ * Later: [to], the rate Sample rate followed the music to, where LDAC is on at another rate. Don't retry a rate in
+ * [tried] on this connection: a lock may pause the music.
  */
-fun autoLock(first: Boolean, r: Reported?, want: Int, q: Long, hardware: Boolean, to: Int?, tried: Int?): Int? = when {
-    first -> want.takeIf { verdict(null, r, want, q, hardware, false) == Verdict.NOT_LOCKED }
-    to == null || r == null || !r.ldac || r.hz == to || to == tried -> null
+fun autoLock(first: Boolean, r: Reported?, want: Int, q: Long, hardware: Boolean, to: Int?, tried: Set<Int> = emptySet()): Int? = when {
+    first -> want.takeIf { it !in tried && verdict(null, r, want, q, hardware, false) == Verdict.NOT_LOCKED }
+    to == null || r == null || !r.ldac || r.hz == to || to in tried -> null
     else -> to
 }
 

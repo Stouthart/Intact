@@ -17,7 +17,7 @@
     <string name="not_locked_state">Not locked · %1$s</string>
     <string name="locked_unreadable">Locked · quality not readable on this device</string>
     <string name="checked_state">%1$s · checked %2$s</string> <!-- While music plays: the encoder as last read, at that time. -->
-    <string name="playing_state">Not verified · checked when playback stops</string>
+    <string name="playing_state">Not verified · checked after playback</string>
 
     <string name="lock_title">LDAC Lock</string>
     <string name="lock_summary_hop">AAC → LDAC %1$s %2$d-bit · %3$s</string> <!-- %2$d: 24 or 32; %3$s: the bitrate, "909 kb/s". -->
@@ -41,7 +41,7 @@
     <string name="locking">Locking…</string>
     <string name="not_locked">Not locked</string>
     <string name="kbps">%1$d kb/s</string>
-    <string name="failed">Failed</string>
+    <string name="failed">Pairing failed</string>
     <string name="unverified_text">encoder not readable</string> <!-- After "Last lock 21:22 failed · ". -->
     <string name="unverified_state">Not verified · not readable on this device</string>
     <string name="no_dump_text">needs the DUMP permission</string> <!-- After "Last lock 21:22 failed · ". -->
@@ -55,6 +55,7 @@
          showed. -->
     <string name="no_codec_changes">this device doesn\'t take codec changes</string>
     <string name="step_unconfirmed">change not confirmed at step %1$d</string>
+    <string name="ended_on">ended on %1$s</string> <!-- "LDAC 44.1 kHz 24-bit · Stereo · 330 kb/s". -->
     <!-- After "Last lock 21:22 failed · ": Auto lock's. -->
     <string name="auto_refused">not allowed in the background</string>
     <string name="no_ldac">these headphones don\'t support LDAC</string> <!-- After "Last lock 21:22 failed · ". -->
@@ -74,10 +75,18 @@
     <string name="the_music_app">the music app</string> <!-- One without a name Android shows. -->
     <string name="detour_connecting">Connecting to the relay…</string>
     <string name="detour_ready">Ready for a music app</string>
+    <!-- The same, where music goes elsewhere than headphones or a DAC, as to the built-in speaker: none is relayed. -->
+    <string name="detour_no_headphones">Waiting for headphones or a DAC</string>
     <string name="detour_playing">Relaying %1$s</string> <!-- The app's name: "Relaying Player". -->
     <!-- The same, where Intact can't confirm its output is direct, as one Android put on its mixer after all. -->
     <string name="detour_unconfirmed">Relaying %1$s · direct output not confirmed</string>
-    <string name="detour_absent">Not running</string>
+    <!-- After either, in the warning color: the times Intact's output ran out of sound, as in
+         "Relaying Player · 2 underruns". -->
+    <plurals name="underruns">
+        <item quantity="one">%1$d underrun</item>
+        <item quantity="other">%1$d underruns</item>
+    </plurals>
+    <string name="detour_absent">Relay not running</string>
     <string name="detour_refused">Android refused the relay</string>
     <string name="appearance">Appearance</string>
     <string name="system">System</string> <!-- Follows the device. -->

@@ -40,6 +40,7 @@ import android.provider.Settings
 import android.text.SpannableString
 import android.text.format.DateFormat
 import android.text.style.ForegroundColorSpan
+import android.util.Log
 import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.View
@@ -196,7 +197,8 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
 
     // A USB DAC plugged in or out: the device card follows, once Android moved the music. Android also tells of every
     // device as this registers, and of the headphones gone and back at a codec change: only a DAC that came, went or is
-    // another counts, and not during a lock, whose end shows the card anew.
+    // another counts, and not during a lock, whose end shows the card anew. Audio relay's line follows any device: it
+    // waits for headphones or a DAC.
     private val devices = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = moved()
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = moved()
@@ -206,6 +208,7 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         }
     }
     private val rerouted = Runnable {
+        if (started) detourSetting()
         if (started && !Last.isLocking) {
             val dac = audio.usbOutput()
             if (dac?.id != usbShown) show(dac = dac)
@@ -477,7 +480,8 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
     /**
      * The Audio relay card, once the relay has run on this device or while it is on; under its title, Off or how it
      * stands: in green only while it relays an app, in gray while it waits for one, and in the warning color where it
-     * can't work, or relays an app whose output it can't confirm is direct.
+     * can't work, or relays an app whose output it can't confirm is direct. The times the output ran out of sound
+     * follow in the warning color, as SoPlay's.
      */
     private fun detourSetting() {
         val on = Detour.wanted(this)
@@ -488,8 +492,13 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
             Detour.state == Detour.State.OFF -> Detour.State.CONNECTING
             else -> Detour.state
         }
-        val says = Detour.says(this, s)
-        if (detourSummary.text.toString() != says) detourSummary.text = says
+        val status = Detour.says(this, s)
+        val says = status + Detour.dryText(this, s) // The count read once: the warning color starts where it does
+        if (detourSummary.text.toString() != says) {
+            detourSummary.text = if (says.length == status.length) says else SpannableString(says).apply {
+                setSpan(ForegroundColorSpan(getColor(R.color.warning)), status.length, length, 0)
+            }
+        }
         val color = when (s) {
             Detour.State.OFF, Detour.State.CONNECTING -> R.color.text2
             Detour.State.READY -> if (Detour.app != null) R.color.success else R.color.text2
@@ -951,7 +960,8 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         val status = if (paired) a.codecStatus(d) else null
         val c = status?.codecConfig
         panel.shown = c != null
-        if (!again || c == null) state.shown = false
+        // Not the last look's; its room stays while the encoder is read, so the cards below don't jump up and back.
+        if (c == null) state.shown = false else if (!again) state.visibility = View.INVISIBLE
         if (c == null) {
             note.shown = false
             return
@@ -972,8 +982,10 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         // Past the mixer on a hardware path, through it on a software one: either way the music's rate can be read.
         val active = c.isLdac && dumpable() && audio.isMusicActive // Asked once: each ask goes on to the audio server.
         val direct = started && !locking && c.hz > 0 && path != null && active
-        // Keep the last direct result while refreshing, but not against a different codec rate.
-        if (!again || !direct || displayedDirectCodecHz != c.hz) note(c, path)
+        // Keep the last direct result while refreshing, but not against a different codec rate: its room alone, then,
+        // until what plays is read, not the mixer's line for a moment.
+        if (!direct) note(c, path)
+        else if (!again || displayedDirectCodecHz != c.hz) note.visibility = View.INVISIBLE
         if (direct) {
             val g = gen
             val t = touched
@@ -1043,7 +1055,12 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         }
         // Closed meanwhile, with no chevron, and no tap opens it; its line says why. After, what the next lock sets.
         findViewById<View>(R.id.lock_chevron).shown = !on
-        findViewById<View>(R.id.lock_header).isClickable = !on
+        findViewById<View>(R.id.lock_header).apply {
+            isClickable = !on
+            // Nor does TalkBack call it collapsed, as if a tap opened it
+            val open = findViewById<View>(R.id.lock_body).shown
+            stateDescription = if (on) null else getString(if (open) R.string.expanded else R.string.collapsed)
+        }
         if (on) summary.setText(R.string.no_device)
         else Phone.path(this).let { summarize(it, Rate.target(this, it), Quality.target(this)) }
         if (!on) readVolume()
@@ -1245,7 +1262,12 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
 
     // The pairing dialog's answer, also to a screen Android rebuilt meanwhile, whose request went out from the
     // one before.
-    override fun onActivityResult(code: Int, result: Int, data: Intent?) = show()
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        show()
+        if (result != RESULT_OK && result != RESULT_CANCELED && result != CompanionDeviceManager.RESULT_USER_REJECTED) pairingFailed()
+    }
+
+    private fun pairingFailed() = state(R.drawable.ic_warning, R.color.warning, getString(R.string.failed))
 
     private fun clock(at: Long): String = DateFormat.getTimeFormat(this).format(Date(at))
 
@@ -1268,8 +1290,9 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
                 }
 
                 override fun onFailure(error: CharSequence?) {
+                    Log.w(TAG, "pair: $error") // A code of Android's, as "user_rejected": no words for the screen
                     enable(pair, true)
-                    state(R.drawable.ic_warning, R.color.warning, error ?: getString(R.string.failed))
+                    pairingFailed()
                 }
             },
         )

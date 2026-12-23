@@ -44,10 +44,14 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Intact">
 
-        <!-- No fixed orientation here: upright on a phone only, decided in code (uprightOnPhone). -->
+        <!-- No fixed orientation here: upright on a phone only, decided in code (uprightOnPhone). configChanges: a
+             tablet turned, or the window resized, lays the same screen out anew. singleTop: a tap on a notification
+             comes back to the screen that is there. -->
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

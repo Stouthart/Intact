@@ -31,9 +31,13 @@ object Appearance {
 /**
  * Upright on a phone, free to turn on a tablet, from 600dp of smallest width, as the Astra: decided here, as a fixed
  * orientation in the manifest also holds on a tablet whose system doesn't set it aside, as REDMAGIC OS 11 does,
- * though Android 16 should from 600dp. Once, at the start: a turn recreates the screen, which asks again.
+ * though Android 16 should from 600dp. By the device's size, not the window's: half a tablet's split screen is under
+ * 600dp too, and the request would hold on the full one after.
  */
 @SuppressLint("SourceLockedOrientationActivity") // On purpose: on a phone only.
 fun Activity.uprightOnPhone() {
-    if (resources.configuration.smallestScreenWidthDp < 600) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    val screen = windowManager.maximumWindowMetrics.bounds
+    if (minOf(screen.width(), screen.height()) < 600 * resources.displayMetrics.density) {
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
 }

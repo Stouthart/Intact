@@ -3,7 +3,10 @@ package nl.stouthart.intact
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
@@ -41,14 +44,43 @@ object Detour {
     var app: Int? = null
         private set
 
-    /** Told of each change, on the connection's thread: the screen, while it shows. */
+    /**
+     * The times Intact's output ran out of sound while it relays [app], as SoPlay counts a track's: told after the
+     * app's name from the first on, the outputs before a pause counted in. From 0 again for another app, or none.
+     */
+    @Volatile
+    var underruns = 0
+        private set
+
+    /**
+     * Told of each change, on the main thread, as the connection hands its news there ([see] may tell from either):
+     * the screen, while it shows, and the notification.
+     */
     val listeners = CopyOnWriteArraySet<() -> Unit>()
 
     internal fun set(s: State = state, uid: Int? = app) {
         if (s == state && uid == app) return
+        if (uid != app) underruns = 0
         state = s
         app = uid
         for (l in listeners) l()
+    }
+
+    /** The output ran out of sound [n] more times; with no app relayed, by then, it counts for none. */
+    internal fun dry(n: Int) {
+        if (app == null) return
+        underruns += n
+        for (l in listeners) l()
+    }
+
+    /**
+     * What follows the card's line ([says]) of [s] with an app relayed, as " · 2 underruns", from the first on; else
+     * nothing. The card's alone, as SoPlay's count is its screen's: the notification goes without it.
+     */
+    fun dryText(c: Context, s: State): String {
+        if (app == null || s != State.READY && s != State.UNCONFIRMED) return ""
+        val n = underruns
+        return if (n == 0) "" else " · " + c.resources.getQuantityString(R.plurals.underruns, n, n)
     }
 
     private fun prefs(c: Context) = c.getSharedPreferences("detour", Context.MODE_PRIVATE)
@@ -87,8 +119,9 @@ object Detour {
     }
 
     /**
-     * What the Audio relay card's line says of [s]: with the app relayed, by its name. A relay from another
-     * install isn't this one's: none runs for it.
+     * What the Audio relay card's line says of [s], and its notification: with the app relayed, by its name. On the
+     * card the times the output ran out of sound follow it ([dryText]). A relay from another install isn't this one's:
+     * none runs for it.
      */
     fun says(c: Context, s: State = state): String {
         val uid = app
@@ -100,9 +133,22 @@ object Detour {
                 State.CONNECTING -> R.string.detour_connecting
                 State.ABSENT, State.OLD -> R.string.detour_absent
                 State.REFUSED -> R.string.detour_refused
-                State.READY, State.UNCONFIRMED -> R.string.detour_ready
+                State.READY, State.UNCONFIRMED -> if (toHeadphones(c)) R.string.detour_ready else R.string.detour_no_headphones
             },
         )
+    }
+
+    /**
+     * Whether Android plays media to headphones or a DAC now, by the relay's own rule ([listening]): elsewhere, as to the
+     * built-in speaker, it takes no app. True where Android doesn't tell.
+     */
+    private fun toHeadphones(c: Context) = try {
+        val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
+        val audio = c.getSystemService(AudioManager::class.java)
+        listening(audio.getAudioDevicesForAttributes(media).map { it.type }.ifEmpty { null })
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "detour: media devices", e)
+        true
     }
 
     private var named: Pair<Int, String>? = null // The app relayed last, by uid, and its name: asked of Android once
@@ -136,6 +182,11 @@ private const val USB_RESYNC_MS = 500
  */
 private const val REVIVES = 3
 
+private const val RATE_EVERY_MS = 5000L // While the output plays, its rate is looked at this often (rateDue), as SoPlay's
+
+/** Whether the output's rate is to be looked at again, at [now], last looked at [at]: every RATE_EVERY_MS. */
+internal fun rateDue(now: Long, at: Long) = now - at >= RATE_EVERY_MS
+
 /**
  * The connection to the relay, and the music app's sound from it played as it comes: on the direct output where the
  * device has one, at the app's own rate. Looked for every 2 s while there is no relay, and at once as one starts
@@ -143,12 +194,16 @@ private const val REVIVES = 3
  * while it is open.
  */
 class DetourClient(private val context: Context) {
+    private val main = Handler(Looper.getMainLooper()) // Where its news goes, as [stop] runs: in the order told
     private val audio = context.getSystemService(AudioManager::class.java)
     private val awake = context.getSystemService(PowerManager::class.java)
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "intact:detour").apply { setReferenceCounted(false) }
     private var out: Output? = null // The connection's thread's alone
     private var revived = 0 // The times this route's stream was opened anew (revive)
     private var failedAt = 0L // The uptime an output last failed to open or write: not tried again for 2 s
+    private var outRate = 0 // The output's rate as last looked at: a change has it asked whether it is still direct
+    private var rateAt = 0L // When the output's rate was last looked at, as it plays (rateDue)
+    private var dried = 0 // The times the open output ran out of sound, as far as the card was told (Detour.dry)
     private var rate = 0 // The relayed app's, as the relay told it; the output's
     private var relayed: Int? = null // The relayed app, as the relay told it: shown once its output opens
     private val zeros = ByteBuffer.allocateDirect(MOST) // The resync delay's silence: direct buffers start as zeros
@@ -196,9 +251,13 @@ class DetourClient(private val context: Context) {
         Detour.set(Detour.State.OFF, null)
     }
 
-    /** How it stands now, unless Direct output was turned off meanwhile: that stands. */
+    /**
+     * How it stands now, unless Direct output was turned off meanwhile: that stands. Told on the main thread, where
+     * [stop] runs, and only while this connection is on there: a write that ends after a stop tells nothing, also not
+     * to the connection that follows.
+     */
     private fun set(s: Detour.State, uid: Int? = null) {
-        if (on) Detour.set(s, uid)
+        main.post { if (on) Detour.set(s, uid) }
     }
 
     /** One connection to the relay, to its end or the setting's: the ms to wait before the next. */
@@ -268,26 +327,37 @@ class DetourClient(private val context: Context) {
                 }
                 PAUSE -> letGo() // As the app's own output would go to sleep; its next sound opens one again
                 SOUND -> {
+                    if (rate <= 0) continue // No route told yet
+                    // Opened first: what piled up meanwhile is passed over whole, not after its first 20 ms
+                    val o = out ?: open() ?: continue
                     val chunk = rate / 50 * FRAME
                     val waiting = input.available()
                     if (waiting > 10 * chunk) behind = true
                     if (behind && waiting >= HEADER + chunk) continue
                     behind = false
-                    write(message, size, buffer)
+                    write(o, message, size, buffer)
+                    look()
                 }
             }
         }
     }
 
     /** [size] bytes of sound, in whole frames: Android's capture reads those. */
-    private fun write(message: ByteArray, size: Int, buffer: ByteBuffer) {
+    private fun write(o: Output, message: ByteArray, size: Int, buffer: ByteBuffer) {
         val whole = size - size % FRAME
         if (whole == 0) return
-        if (rate <= 0) return // No route told yet
-        val o = out ?: open() ?: return
         buffer.clear()
         buffer.put(message, HEADER, whole)
-        put(o, buffer, whole)
+        if (put(o, buffer, whole)) dryCount(o)
+    }
+
+    /** The times [o] ran out of sound since the card was last told, to it (Detour.dry), as SoPlay tells a track's. */
+    private fun dryCount(o: Output) {
+        val n = o.underruns
+        if (n <= dried) return
+        val more = n - dried
+        dried = n
+        main.post { if (on) Detour.dry(more) } // As set tells
     }
 
     /** [size] bytes of [buffer] to [o]; where that fails, the output is let go of, and the next sound opens one. */
@@ -334,6 +404,7 @@ class DetourClient(private val context: Context) {
         }
         awake.acquire()
         out = o
+        dried = o.underruns // This output's own count, from here on
         o.start()
         var left = silenceBytes(rate, 2, 16, if (audio.usbOutput() != null) USB_RESYNC_MS else RESYNC_MS)
         while (left > 0 && on) { // As SoPlay's silence, which ends as the player quits
@@ -341,10 +412,31 @@ class DetourClient(private val context: Context) {
             if (!put(o, zeros, n)) return null
             left -= n
         }
-        // Relaying once the output is direct. Android may put it on its mixer after all, as while another app takes
-        // the direct output meanwhile: the card says so, rather than Relaying in green.
-        set(if (o.direct) Detour.State.READY else Detour.State.UNCONFIRMED, relayed)
+        confirm(o)
         return o
+    }
+
+    /**
+     * Relaying once the output is direct. Android may put it on its mixer after all, as while another app takes the
+     * direct output meanwhile, or the headphones' codec move to another rate as it plays: the card says so, rather
+     * than Relaying in green.
+     */
+    private fun confirm(o: Output) {
+        outRate = o.outputRate
+        set(if (o.direct) Detour.State.READY else Detour.State.UNCONFIRMED, relayed)
+    }
+
+    /**
+     * The output's rate, as it plays, as SoPlay looks at its own: the rate alone, a number Android keeps in this
+     * process; whether the output is still direct, which asks the audio server, only where it moved. The card
+     * follows within 5 s.
+     */
+    private fun look() {
+        val o = out ?: return // Let go of by the write: the next sound opens one, and confirms it
+        val now = SystemClock.uptimeMillis()
+        if (!rateDue(now, rateAt)) return
+        rateAt = now
+        if (o.outputRate != outRate) confirm(o)
     }
 
     /**

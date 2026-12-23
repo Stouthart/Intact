@@ -3,6 +3,7 @@ package nl.stouthart.intact
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
@@ -27,6 +28,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
+import nl.stouthart.soplay.directHere
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 
@@ -41,6 +43,9 @@ internal const val MOST = 192_000 / 50 * FRAME
 // How soon the relay looks again which app plays: where Android tells it of no change, and for the rate of an app
 // routed at once
 private const val LOOK_NS = 50_000_000L
+
+// A change of media output need not change any player or send a playback callback.
+private const val DEVICE_NS = 1_000_000_000L
 
 // How soon the relay reads the mixer's dump again where a read failed: one that took too long, or found no mixer
 private const val RETRY_NS = 500_000_000L
@@ -80,6 +85,28 @@ internal data class Route(val uid: Int, val rate: Int)
 internal fun fits(rate: Int) = rate in 8000..192_000
 
 /**
+ * Whether Android's capture on this device takes [rate], by the rates its remote submix lists, [listed] (empty: any
+ * rate). A rate not on the list Android doesn't refuse: it captures at another, the list's first, as 8 kHz on the
+ * Legion for 88.2 kHz, and the music plays on at that. Null where Android lists no capture: then any rate is taken,
+ * unchecked.
+ */
+internal fun captureTakes(rate: Int, listed: List<IntArray>?) =
+    listed.isNullOrEmpty() || listed.all { it.isEmpty() || rate in it }
+
+/**
+ * The devices the relay helps with, as AudioDeviceInfo types: headphones or a DAC, by Bluetooth, USB or a wire. Not the
+ * built-in speaker, nor HDMI or the earpiece: a direct output there gains nothing, where Android has one at all (on the
+ * Legion, Dolby puts every direct stream to the speaker on its mixer).
+ */
+internal val LISTENING = setOf(
+    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET,
+    AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+)
+
+/** Whether music goes to headphones or a DAC, by the device [types] Android plays media to now; null: not known. */
+internal fun listening(types: List<Int>?) = types == null || types.any { it in LISTENING }
+
+/**
  * Whether [apk], the APK a relay was started from, is gone: Intact was installed anew since, as Android puts each
  * install in a folder of its own and removes the one before.
  */
@@ -106,6 +133,29 @@ object Relay {
             AudioManager::class.java.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
         } catch (e: ReflectiveOperationException) {
             Log.w(TAG, "relay: manager", e)
+            null
+        }
+    }
+
+    // The rates Android's capture takes, by each remote submix it lists: null where it lists none, or has no manager.
+    private val captureRates by lazy {
+        try {
+            manager?.getDevices(AudioManager.GET_DEVICES_INPUTS)
+                ?.filter { it.type == AudioDeviceInfo.TYPE_REMOTE_SUBMIX }?.map { it.sampleRates }?.ifEmpty { null }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "relay: capture rates", e)
+            null
+        }
+    }
+
+    private val media by lazy { AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build() }
+    // The device types Android plays media to now, as it tells the shell; null where it tells none.
+    private fun mediaDevices(): List<Int>? {
+        val m = manager ?: return null
+        return try {
+            m.getAudioDevicesForAttributes(media).map { it.type }.ifEmpty { null }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "relay: media devices", e)
             null
         }
     }
@@ -283,7 +333,8 @@ object Relay {
                     Log.w(TAG, "relay: watch", e)
                     LOOK_NS
                 }
-                LockSupport.parkNanos(if (news == null && wait != RETRY_NS) minOf(wait, LOOK_NS) else wait)
+                val next = if (news == null && wait != RETRY_NS) minOf(wait, LOOK_NS) else wait
+                LockSupport.parkNanos(watch.deviceWait(next))
             }
         }
         val message = ByteArray(HEADER + MOST)
@@ -391,9 +442,13 @@ object Relay {
         private val playing: () -> List<Player>,
         private val allowed: (Int) -> Boolean, // Whether an app's manifest lets Android capture it, by its uid
         // Whether a direct output takes a rate, in bits
-        private val direct: (Int, Int) -> Boolean = { r, b -> directHere(r, b) },
+        private val direct: (Int, Int) -> Boolean = { r, b -> directHere(r, b, 2) },
         private val flinger: () -> Flinger? = { dumpsys("media.audio_flinger") { parseFlinger(it) } },
         private val clock: () -> Long = { System.nanoTime() },
+        // Whether Android's capture takes a rate, as it lists them
+        private val captures: (Int) -> Boolean = { captureTakes(it, captureRates) },
+        // Whether music goes to headphones or a DAC now
+        private val toListen: () -> Boolean = { listening(mediaDevices()) },
     ) {
         /** The app whose sound goes to the capture now, and at what rate; null for none. */
         @Volatile
@@ -418,11 +473,16 @@ object Relay {
         var quiet = 0L
             private set
 
-        private var heldFor = emptySet<Int>() // The players last judged, where another app held the direct output
+        // The players last judged, where another app held the direct output, or an app's track wasn't there yet
+        private var heldFor = emptySet<Int>()
         private var heldSince = 0L // Since when, as [clock] has it
         private var unreadFor = emptySet<Int>() // The players whose read of the mixer's dump failed last
         private var unreadSince = 0L // Since when, as [clock] has it
         private var unreadTill = 0L // Not read again for them before then, past the first 5 s; 0 within those
+        private var watchingDevice = false
+        private var listened = false
+
+        fun deviceWait(wait: Long): Long = if (watchingDevice) minOf(wait, DEVICE_NS) else wait
 
         /** Android's news: the players that play [now]. */
         fun told(now: List<Player>) {
@@ -449,10 +509,30 @@ object Relay {
             val shy = media.filter { !it.capturable || !manifest.getValue(it.id) }.mapTo(HashSet()) { it.uid }
             val music = media.filter { it.uid !in shy }
             if (music.isEmpty()) unreadFor = emptySet() // Players that play again are read again at once
+            watchingDevice = route != null || music.isNotEmpty()
+            val listens = watchingDevice && toListen()
+            if (listens != listened) {
+                listened = listens
+                judged = emptySet()
+                heldFor = emptySet()
+                unreadFor = emptySet()
+            }
+            // Only judge a new route after music moves back to headphones or a DAC, even for the same player.
+            if (!listens && watchingDevice) {
+                if (route != null) set(null)
+                last = null
+                return Long.MAX_VALUE
+            }
             val r = route
             if (r != null) {
                 val mine = music.filter { it.uid == r.uid }
                 if (mine.isNotEmpty()) {
+                    // After a pause its rate is read again: one player may play the next track, at another rate, or
+                    // to another device.
+                    if (quiet != 0L) {
+                        seen = emptySet()
+                        heldFor = emptySet()
+                    }
                     quiet = 0L
                     // A new player of its own may play at another rate: the route starts anew at that one, where the
                     // device has a direct output for it; else the app goes back to its mixer.
@@ -460,16 +540,15 @@ object Relay {
                     if (ids != seen) {
                         unreadWait(ids)?.let { return it }
                         val f = read() ?: return unread(ids)
-                        seen = ids
                         judged = music.mapTo(HashSet()) { it.id } // If the capture fails, these players wait.
                         val rate = rateOf(f, mine.map { p -> p.pid })
-                        if (rate != null && rate != r.rate) {
-                            if (supports(rate)) set(Route(r.uid, rate))
-                            else {
-                                set(null)
-                                last = null // Nor routed again at the rate it had, as it plays on
-                            }
-                        }
+                        if (rate == null && again(ids)) return RETRY_NS // Its track isn't there yet
+                        seen = ids
+                        heldFor = emptySet()
+                        if (rate != null && !supports(rate)) {
+                            set(null)
+                            last = null // Nor routed again at the rate it had, as it plays on
+                        } else if (rate != null && rate != r.rate) set(Route(r.uid, rate))
                     }
                     return Long.MAX_VALUE
                 }
@@ -510,13 +589,18 @@ object Relay {
             unreadWait(ids)?.let { return it }
             val f = read() ?: return unread(ids) // Judged once it reads
             judged = ids
-            var taken = false
+            var later = false
             for (p in music) {
-                val rate = routable(f, p.pid) ?: continue
+                val rate = routable(f, p.pid)
+                if (rate == null) {
+                    // Android tells that an app plays before its track is there, long before for its MediaPlayer.
+                    if (rateOf(f, listOf(p.pid)) == null) later = true
+                    continue
+                }
                 if (!supports(rate)) continue
                 // Android has one direct output: a stream opened for it meanwhile lands on a mixer, of no use.
                 if (held(f, p.pid, own)) {
-                    taken = true
+                    later = true
                     continue
                 }
                 seen = music.filter { it.uid == p.uid }.mapTo(HashSet()) { it.id }
@@ -525,18 +609,23 @@ object Relay {
                 set(Route(p.uid, rate))
                 return Long.MAX_VALUE
             }
-            if (!taken) {
+            if (!later) {
                 heldFor = emptySet()
                 return Long.MAX_VALUE
             }
+            if (!again(ids)) return Long.MAX_VALUE
+            judged = emptySet() // Judged again at the next look
+            return RETRY_NS
+        }
+
+        /** Whether to look again shortly at the players [ids], held up or without a track yet: for 5 s. */
+        private fun again(ids: Set<Int>): Boolean {
             val t = clock()
             if (heldFor != ids) {
                 heldFor = ids
                 heldSince = t
             }
-            if (t - heldSince >= HELD_NS) return Long.MAX_VALUE
-            judged = emptySet() // Judged again at the next look
-            return RETRY_NS
+            return t - heldSince < HELD_NS
         }
 
         /** The mixer's dump; null where it failed, or has no output, as while Android starts its mixer anew. */
@@ -564,8 +653,9 @@ object Relay {
             return (unreadTill - clock()).takeIf { it > 0 }
         }
 
-        /** A rate the capture takes, and the device plays direct. */
-        private fun supports(rate: Int) = fits(rate) && (direct(rate, 16) || direct(rate, 24))
+        /** A rate the capture takes, and the current device plays direct. */
+        private fun supports(rate: Int) =
+            fits(rate) && captures(rate) && (direct(rate, 16) || direct(rate, 24))
 
         /** Android refused [r]: not tried again until the players change, nor at once as its app plays again. */
         fun failed(r: Route) {
@@ -668,11 +758,16 @@ object Relay {
             val ruleClass = Class.forName("android.media.audiopolicy.AudioMixingRule")
             val rules = Class.forName("android.media.audiopolicy.AudioMixingRule\$Builder")
             val rule = rules.getConstructor().newInstance()
-            val add = rules.getMethod("addMixRule", Int::class.java, Any::class.java)
-            add.invoke(rule, ruleClass.getField("RULE_MATCH_UID").getInt(null), uid)
-            // Its music alone, as both must match: its other sounds, as a notification's, stay on its mixer.
-            val music = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
-            add.invoke(rule, ruleClass.getField("RULE_MATCH_ATTRIBUTE_USAGE").getInt(null), music)
+            rules.getMethod("addMixRule", Int::class.java, Any::class.java)
+                .invoke(rule, ruleClass.getField("RULE_MATCH_UID").getInt(null), uid)
+            // Its music alone: its other sounds, as a notification's, stay on its mixer. By leaving those out, not by
+            // naming media: while a policy names it, Android tells no app that its headphones went away
+            // (ACTION_AUDIO_BECOMING_NOISY), and the music would play on over the speaker.
+            val without = rules.getMethod("excludeMixRule", Int::class.java, Any::class.java)
+            val usage = ruleClass.getField("RULE_MATCH_ATTRIBUTE_USAGE").getInt(null)
+            for (u in AudioAttributes::class.java.getMethod("getSdkUsages").invoke(null) as IntArray) {
+                if (u != AudioAttributes.USAGE_MEDIA) without.invoke(rule, usage, AudioAttributes.Builder().setUsage(u).build())
+            }
             val format = AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .setSampleRate(rate)
@@ -750,24 +845,6 @@ internal fun rateOf(f: Flinger, pids: List<Int>) =
 
 /** A track of music, as the relay routes it: media alone, not a game's or one of no usage. */
 private val Track.media get() = !clip && usage == AudioAttributes.USAGE_MEDIA
-
-// Made at first use: the tests of this file's other functions run without Android's.
-private val MUSIC by lazy {
-    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
-}
-
-/**
- * What Android itself says of a stereo stream of [bits] at [rate] on the device it plays to now: whether a direct
- * output takes it. Asked each time: the device may be another by now, as headphones for the speaker.
- */
-internal fun directHere(rate: Int, bits: Int): Boolean {
-    val format = AudioFormat.Builder()
-        .setSampleRate(rate)
-        .setEncoding(if (bits == 16) AudioFormat.ENCODING_PCM_16BIT else AudioFormat.ENCODING_PCM_24BIT_PACKED)
-        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-        .build()
-    return AudioManager.getDirectPlaybackSupport(format, MUSIC) != AudioManager.DIRECT_PLAYBACK_NOT_SUPPORTED
-}
 
 /** A message's header at the start of [to]: its [kind], then its [size] in two bytes, the high one first. */
 internal fun header(to: ByteArray, kind: Int, size: Int) {

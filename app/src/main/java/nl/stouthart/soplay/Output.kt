@@ -230,33 +230,43 @@ private class WidenedOutput(private val wide: Output) : Output by wide {
 }
 
 /**
- * The quality to ask SoDeck for a music service's track in, for where the music plays now (X-Deck-Quality, in
- * Qobuz's numbers): 27, up to 24-bit 192 kHz, for a USB DAC that takes 24-bit 176.4 or 192 kHz as it is the way SoPlay
- * plays to it (the direct output where direct.c knows this Android, else a bit-perfect mixer); else 7, up to 24-bit
- * 96 kHz, the most Bluetooth's LDAC takes.
+ * The highest sample rate the music's output takes as it is now, for SoDeck to choose a music service's quality by
+ * (X-Deck-Rate, in Hz): for a USB DAC, the highest it takes at 24-bit the way SoPlay plays to it (the direct output
+ * where direct.c knows this Android, else a bit-perfect mixer); for Bluetooth, 96 kHz, the most LDAC takes; else, and
+ * for a DAC that takes none of those as it is, Android's mixer's 48 kHz.
  */
-fun serviceQuality(audio: AudioManager): String {
-    val high = try {
-        val device = audio.usbOutput() ?: return "7"
+fun outputMaxRate(audio: AudioManager): Int {
+    // The route asked once, and in here: where Android can't tell it, the mixer's rate, and the track plays all the same.
+    val top = try {
+        val device = audio.getAudioDevicesForAttributes(MUSIC).singleOrNull() ?: return MIXER_RATE
+        if (device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) return 96_000
+        if (!device.isUsbOutput()) return MIXER_RATE
         if (Direct.ready) {
-            directHere(176_400, 24, 2) || directHere(192_000, 24, 2)
+            HIGH_RATES.firstOrNull { directHere(it, 24, 2) }
         } else {
-            audio.getSupportedMixerAttributes(device).any { mixer ->
-                val rate = mixer.format.sampleRate
-                (rate == 176_400 || rate == 192_000) &&
-                    mixer.bitPerfectFor(rate, AudioFormat.ENCODING_PCM_24BIT_PACKED, AudioFormat.CHANNEL_OUT_STEREO)
+            val mixers = audio.getSupportedMixerAttributes(device)
+            HIGH_RATES.firstOrNull { rate ->
+                mixers.any {
+                    it.bitPerfectFor(rate, AudioFormat.ENCODING_PCM_24BIT_PACKED, AudioFormat.CHANNEL_OUT_STEREO)
+                }
             }
         }
     } catch (e: RuntimeException) {
-        Log.w(TAG, "service quality: USB output", e)
-        false
+        Log.w(TAG, "output rate: audio route", e)
+        null
     }
-    return if (high) "27" else "7"
+    return top ?: MIXER_RATE
 }
+
+private const val MIXER_RATE = 48_000
+private val HIGH_RATES = intArrayOf(384_000, 352_800, 192_000, 176_400, 96_000, 88_200) // The highest first
 
 /** The USB DAC Android plays music to now, of either kind; null while the music goes elsewhere, or to more than one. */
 fun AudioManager.usbOutput(): AudioDeviceInfo? = getAudioDevicesForAttributes(MUSIC).singleOrNull()
-    ?.takeIf { it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
+    ?.takeIf { it.isUsbOutput() }
+
+private fun AudioDeviceInfo.isUsbOutput() =
+    type == AudioDeviceInfo.TYPE_USB_DEVICE || type == AudioDeviceInfo.TYPE_USB_HEADSET
 
 private fun AudioMixerAttributes.bitPerfectFor(rate: Int, encoding: Int, mask: Int) =
     mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT &&
@@ -288,7 +298,7 @@ internal val MUSIC = AudioAttributes.Builder()
  * What Android itself says of this kind of stream on the device it plays to now: whether a direct output takes it.
  * Asked each time: the device may be another by now, as headphones for the phone's speaker.
  */
-private fun directHere(rate: Int, bits: Int, channels: Int): Boolean {
+internal fun directHere(rate: Int, bits: Int, channels: Int): Boolean {
     val format = AudioFormat.Builder()
         .setSampleRate(rate)
         .setEncoding(if (bits == 16) AudioFormat.ENCODING_PCM_16BIT else AudioFormat.ENCODING_PCM_24BIT_PACKED)

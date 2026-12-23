@@ -17,6 +17,7 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
@@ -25,6 +26,7 @@ private const val CHANNEL = "lock"
 private const val PROXY_TIMEOUT_MS = 5000L
 private const val PAUSE_WAIT_MS = 2000L // How long the music app may take to say it paused
 private const val PAUSE_POLL_MS = 100L
+private const val AWAKE_MS = 30_000L // Longer than any lock takes
 
 /** A start by Auto lock: the lock may pause the music itself where it must, and plays it on after. */
 const val EXTRA_AUTO = "auto"
@@ -52,7 +54,7 @@ class LockService : Service(), BluetoothProfile.ServiceListener {
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(i: Intent?, flags: Int, startId: Int): Int {
-        // Named in Android's settings by what it does, as its card: Lock. A tap opens Intact; no time, as it lasts
+        // Named in Android's settings by what it does, as its card: LDAC Lock. A tap opens Intact; no time, as it lasts
         // only seconds.
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.lock_title), NotificationManager.IMPORTANCE_LOW))
@@ -98,7 +100,11 @@ class LockService : Service(), BluetoothProfile.ServiceListener {
         ran = true
         main.removeCallbacks(watchdog)
         Thread {
+            // With the screen off the device may sleep in one of the lock's waits, with the music paused for it.
+            val awake = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "intact:lock").apply { acquire(AWAKE_MS) }
             lock(a2dp)
+            awake.release()
             adapter.closeProfileProxy(BluetoothProfile.A2DP, a2dp)
             stopSelf()
         }.start()
@@ -177,7 +183,8 @@ class LockService : Service(), BluetoothProfile.ServiceListener {
                 }
             }
             val want = Quality.target(this)
-            val plan = plan(status, path, Rate.target(this, path), want)
+            // Not detected yet since a restart, the rate is the one the card tells
+            val plan = plan(status, path, Rate.target(this, path ?: Phone.path(this)), want)
             if (plan == null) { // Nothing is changed: a detour that can't end on LDAC would leave a worse codec.
                 Last.save(this, false, getString(R.string.no_ldac))
                 return
@@ -208,9 +215,11 @@ class LockService : Service(), BluetoothProfile.ServiceListener {
                 Verdict.LOCKED -> Last.save(this, true, e.toString(), took, plan.hz, q)
                 // The Astra: its report is all there is, and faithful there.
                 Verdict.REPORTED -> Last.save(this, true, c?.label().orEmpty(), took, plan.hz, q)
-                Verdict.NOT_LOCKED -> Last.save(
-                    this, false, e?.toString() ?: c?.label().orEmpty(), took, plan.hz, q,
-                )
+                Verdict.NOT_LOCKED -> {
+                    val on = e?.let { "LDAC ${specText(it.hz, it.bits, it.mode, it.kbps)}" }
+                        ?: c?.let { "${it.codecLabel} ${specText(it.hz, it.bits, it.mode)}" }
+                    Last.save(this, false, on?.let { getString(R.string.ended_on, it) }.orEmpty(), took, plan.hz, q)
+                }
                 // A software encoder with DUMP granted should be in the dump: without it, the quality is unknown.
                 Verdict.UNVERIFIED -> Last.save(
                     this, false, getString(R.string.unverified_text), took, plan.hz, q,

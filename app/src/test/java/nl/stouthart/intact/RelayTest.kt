@@ -88,6 +88,17 @@ class RelayTest {
     }
 
     @Test
+    fun onlyARateTheCaptureListsIsTaken() {
+        val legion = intArrayOf(8000, 11025, 16000, 32000, 44100, 48000, 192_000) // Its remote submix
+        for (r in intArrayOf(44100, 48000, 192_000)) assertTrue(captureTakes(r, listOf(legion)))
+        for (r in intArrayOf(88200, 96000, 176_400, 22050)) assertFalse(captureTakes(r, listOf(legion)))
+        assertFalse(captureTakes(48000, listOf(legion, intArrayOf(44100)))) // Each capture Android lists must take it
+        assertTrue(captureTakes(88200, listOf(intArrayOf()))) // Any rate
+        assertTrue(captureTakes(88200, null)) // No list: any rate, unchecked
+        assertTrue(captureTakes(88200, emptyList()))
+    }
+
+    @Test
     fun aLineEndsAtItsNewlineOrTheStream() {
         val input = ByteArrayInputStream("5\nready\nrest".toByteArray())
         assertEquals("5", line(input))
@@ -179,12 +190,14 @@ class RelayTest {
     private var players = emptyList<Relay.Player>()
     private var flinger: Flinger? = null
     private var noDirect = emptySet<Int>() // Rates the device has no direct output for
+    private var noCapture = emptySet<Int>() // Rates Android's capture doesn't list
+    private var listens = true // Music goes to headphones or a DAC
     private var shut = emptySet<Int>() // Apps whose manifest asks not to be captured, by uid
     private var asked = 0 // How often Android was asked of an app's manifest
     private var skipped = 0L // ns the watch's clock is ahead of the real one
     private val watch = Relay.Watch(
         10318, { players }, { uid -> asked++; uid !in shut }, { hz, _ -> hz !in noDirect }, { flinger },
-        { System.nanoTime() + skipped },
+        { System.nanoTime() + skipped }, { hz -> hz !in noCapture }, { listens },
     )
 
     private fun plays(uid: Int, pid: Int, id: Int) {
@@ -238,6 +251,79 @@ class RelayTest {
         flinger = heldBy(10318) // Its output for the app relayed before, let go as that route ends
         assertEquals(Long.MAX_VALUE, watch.look())
         assertEquals(Route(10300, 44100), watch.route)
+    }
+
+    /** The mixer, with no track on it. */
+    private val noTrack = parseFlinger("""
+        Output thread 0xb4000071818ee771, name AudioOut_D, tid 1, type 0 (MIXER):
+          Sample rate: 48000 Hz
+          Output devices: 0x80 (AUDIO_DEVICE_OUT_BLUETOOTH_A2DP)
+          0 Tracks
+    """.trimIndent().reader().buffered())
+
+    /** The watch as its thread runs it, for [s] seconds: it looks again only once its wait is up. */
+    private fun runs(s: Int): Int {
+        var left = s * 1_000_000_000L
+        var looks = 0
+        while (true) {
+            val wait = watch.look()
+            looks++
+            if (wait > left) return looks
+            skipped += wait
+            left -= wait
+        }
+    }
+
+    /** Android tells that an app plays before its track is there, as with its MediaPlayer. */
+    @Test
+    fun anAppWhoseTrackComesAMomentAfterItStartsIsRouted() {
+        plays(10300, 8700, 1)
+        flinger = noTrack
+        assertEquals(500_000_000L, watch.look()) // Looked at again shortly
+        assertNull(watch.route)
+        flinger = dump("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP", "MIXER", 8700, 10300, 44100)
+        runs(1)
+        assertEquals(Route(10300, 44100), watch.route)
+    }
+
+    @Test
+    fun anAppThatNeverOpensATrackIsLookedAtFor5s() {
+        plays(10300, 8700, 1)
+        flinger = noTrack
+        val looks = runs(3600)
+        assertTrue("$looks looks", looks <= 11)
+        assertNull(watch.route)
+    }
+
+    /** One player for track after track, as MediaPlayer's reset() and start(): Android tells of the same one. */
+    @Test
+    fun aPlayerThatPlaysOnAtAnotherRateMovesTheRoute() {
+        plays(10300, 8700, 1)
+        flinger = dump("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP", "MIXER", 8700, 10300, 44100)
+        watch.look()
+        players = emptyList() // Its track ended
+        watch.look()
+        plays(10300, 8700, 1)
+        flinger = noTrack
+        watch.look()
+        assertEquals(Route(10300, 44100), watch.route) // The next isn't there yet
+        flinger = dump("AUDIO_DEVICE_OUT_REMOTE_SUBMIX", "MIXER", 8700, 10300, 96000)
+        runs(1)
+        assertEquals(Route(10300, 96000), watch.route)
+    }
+
+    @Test
+    fun anAppThatPlaysOnToADeviceWithoutADirectOutputIsLetGo() {
+        plays(10300, 8700, 1)
+        flinger = dump("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP", "MIXER", 8700, 10300, 44100)
+        watch.look()
+        players = emptyList() // Paused, and its headphones off
+        watch.look()
+        noDirect = setOf(44100)
+        plays(10300, 8700, 1)
+        flinger = dump("AUDIO_DEVICE_OUT_REMOTE_SUBMIX", "MIXER", 8700, 10300, 44100)
+        runs(1)
+        assertNull(watch.route)
     }
 
     @Test
@@ -431,6 +517,71 @@ class RelayTest {
         flinger = dump("AUDIO_DEVICE_OUT_REMOTE_SUBMIX", "MIXER", 8700, 10300, 96000)
         watch.look()
         assertEquals(Route(10300, 96000), watch.route)
+    }
+
+    @Test
+    fun onlyARateAndroidsCaptureListsIsRouted() {
+        noCapture = setOf(88200)
+        plays(10300, 8700, 1)
+        flinger = dump("AUDIO_DEVICE_OUT_SPEAKER", "MIXER", 8700, 10300, 88200)
+        assertEquals(Long.MAX_VALUE, watch.look())
+        assertNull(watch.route) // Left on its mixer, as at a rate without a direct output
+        plays(10300, 8700, 2)
+        flinger = dump("AUDIO_DEVICE_OUT_SPEAKER", "MIXER", 8700, 10300, 44100)
+        watch.look()
+        assertEquals(Route(10300, 44100), watch.route)
+    }
+
+    @Test
+    fun musicToTheSpeakerIsLeftOnItsMixer() {
+        listens = false
+        plays(10300, 8700, 1)
+        flinger = dump("AUDIO_DEVICE_OUT_SPEAKER", "MIXER", 8700, 10300, 44100)
+        assertEquals(1_000_000_000L, watch.deviceWait(watch.look()))
+        assertNull(watch.route)
+        listens = true // Headphones connected: judged anew as it plays
+        flinger = dump("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP", "MIXER", 8700, 10300, 44100)
+        watch.look()
+        assertEquals(Route(10300, 44100), watch.route)
+    }
+
+    @Test
+    fun aRelayedAppWhoseMusicGoesToTheSpeakerGoesBackToItsMixer() {
+        plays(10300, 8700, 1)
+        flinger = dump("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP", "MIXER", 8700, 10300, 44100)
+        assertEquals(1_000_000_000L, watch.deviceWait(watch.look()))
+        assertEquals(Route(10300, 44100), watch.route)
+        listens = false // The headphones went, and it plays on
+        watch.look()
+        assertNull(watch.route)
+        assertEquals(Long.MAX_VALUE, watch.look())
+        assertNull(watch.route) // Nor routed again as it plays on, also as the app relayed last
+    }
+
+    @Test
+    fun theSamePlayerBackOnHeadphonesIsRelayedAgain() {
+        plays(10300, 8700, 1)
+        flinger = dump("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP", "MIXER", 8700, 10300, 44100)
+        watch.look()
+        assertEquals(Route(10300, 44100), watch.route)
+        listens = false // To the speaker, and it plays on
+        watch.look()
+        assertNull(watch.route)
+        listens = true // The headphones back, the same player playing on
+        watch.look()
+        assertEquals(Route(10300, 44100), watch.route)
+    }
+
+    @Test
+    fun onlyHeadphonesAndDacsAreListenedTo() {
+        assertTrue(listening(listOf(8))) // Bluetooth A2DP
+        assertTrue(listening(listOf(11))) // USB device
+        assertTrue(listening(listOf(3))) // Wired headset
+        assertTrue(listening(listOf(4))) // Wired headphones
+        assertTrue(listening(listOf(2, 22))) // Speaker and USB headset, as Android may name two
+        assertFalse(listening(listOf(2))) // The built-in speaker
+        assertFalse(listening(listOf(9))) // HDMI
+        assertTrue(listening(null)) // Not known: as before
     }
 
     @Test
