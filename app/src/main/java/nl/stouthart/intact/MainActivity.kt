@@ -53,8 +53,8 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import nl.stouthart.soplay.deviceName
 import nl.stouthart.soplay.mediaVolume
-import nl.stouthart.soplay.outputName
 import nl.stouthart.soplay.usbOutput
 
 private const val LOW_BATTERY = 15 // % and below in the warning color, as Android warns about its own battery.
@@ -1018,7 +1018,7 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         main.removeCallbacks(look)
         usbCard(true)
         usbShown = device.id
-        name.text = outputName(audio) ?: getString(R.string.usb_audio)
+        name.text = device.productName?.toString()?.let(::deviceName) ?: getString(R.string.usb_audio)
         name.setTextColor(getColor(R.color.text))
         line(getString(R.string.usb_dac), null)
         allow.shown = false

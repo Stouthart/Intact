@@ -21,6 +21,9 @@ import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.locks.LockSupport
 import kotlin.concurrent.thread
 import nl.stouthart.soplay.Output
+import nl.stouthart.soplay.ResyncStream
+import nl.stouthart.soplay.outputRoute
+import nl.stouthart.soplay.resyncMs
 import nl.stouthart.soplay.silenceBytes
 import nl.stouthart.soplay.usbOutput
 
@@ -169,9 +172,10 @@ object Detour {
 private val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 
 /**
- * The resync delay: the digital silence the output plays ahead of the sound each time it opens, in ms. Headphones and
- * DACs need a moment to lock onto a new stream, and what comes in that moment can crackle or be lost; with the silence
- * in front, they lock unheard. A USB DAC gets 500 ms.
+ * The resync delay: the digital silence the output plays ahead of the sound where its stream starts anew, in ms.
+ * Headphones and DACs need a moment to lock onto a new stream, and what comes in that moment can crackle or be lost;
+ * with the silence in front, they lock unheard. Over Bluetooth at each open; elsewhere only where the output or its
+ * rate differs from the last one's, as SoPlay plays it (resyncMs). A USB DAC gets 500 ms.
  */
 private const val RESYNC_MS = 250
 private const val USB_RESYNC_MS = 500
@@ -207,6 +211,7 @@ class DetourClient(private val context: Context) {
     private var rate = 0 // The relayed app's, as the relay told it; the output's
     private var relayed: Int? = null // The relayed app, as the relay told it: shown once its output opens
     private val zeros = ByteBuffer.allocateDirect(MOST) // The resync delay's silence: direct buffers start as zeros
+    private var lastStream: ResyncStream? = null // Where the last output played, and at which rate (resyncMs)
 
     @Volatile
     private var on = false
@@ -406,14 +411,30 @@ class DetourClient(private val context: Context) {
         out = o
         dried = o.underruns // This output's own count, from here on
         o.start()
-        var left = silenceBytes(rate, 2, 16, if (audio.usbOutput() != null) USB_RESYNC_MS else RESYNC_MS)
+        val (ms, stream) = resync(o)
+        var left = silenceBytes(rate, 2, 16, ms)
+        // Forgotten as its silence starts, as the device may take the new stream before a write fails
+        if (left > 0) lastStream = null
         while (left > 0 && on) { // As SoPlay's silence, which ends as the player quits
             val n = minOf(left, MOST)
             if (!put(o, zeros, n)) return null
             left -= n
         }
+        // Kept once its silence is written whole: a stream let go of before that, or the next, has it again
+        if (left <= 0) lastStream = stream
         confirm(o)
         return o
+    }
+
+    /**
+     * The resync delay's silence for a stream that starts on [o], in ms, and where it goes, for open to keep. The route
+     * is asked after the open, as it may have changed while Android freed a direct output.
+     */
+    private fun resync(o: Output): Pair<Int, ResyncStream?> {
+        val setting = if (audio.usbOutput() != null) USB_RESYNC_MS else RESYNC_MS
+        val route = audio.outputRoute()
+        val stream = if (route != null && o.outputRate > 0) ResyncStream(route, o.outputRate) else null
+        return resyncMs(setting, stream, lastStream) to stream
     }
 
     /**

@@ -20,4 +20,16 @@ class SilenceTest {
         assertEquals(44 * 4, silenceBytes(44100, 2, 16, 1))
         assertEquals(0, silenceBytes(44100, 2, 16, 1) % 4)
     }
+
+    @Test
+    fun theSilencePlaysWhenTheRouteOrOutputRateChangesOrIsBluetooth() {
+        val dac = ResyncStream(OutputRoute(listOf(1), bluetooth = false), 44_100)
+        val bluetooth = ResyncStream(OutputRoute(listOf(2), bluetooth = true), 44_100)
+        assertEquals(500, resyncMs(500, bluetooth, bluetooth))
+        assertEquals(0, resyncMs(500, dac, dac))
+        assertEquals(500, resyncMs(500, dac.copy(rate = 96_000), dac))
+        assertEquals(500, resyncMs(500, dac.copy(route = OutputRoute(listOf(3), bluetooth = false)), dac))
+        assertEquals(250, resyncMs(250, dac, null))
+        assertEquals(250, resyncMs(250, null, dac))
+    }
 }

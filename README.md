@@ -1,4 +1,4 @@
-<!-- 2.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 2.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Lock your headphones to LDAC at its best, and play any app past the mixer
 
@@ -6,7 +6,7 @@ A small Android app for music over Bluetooth that does two jobs. **LDAC Lock** s
 
 <p align="center"><img src="docs/screenshot-legion.jpg" width="400" alt="Intact on a Lenovo Legion Tab held upright, in dark mode: Intact's padlock icon and its name in green, and the gear, in its head; Noble FoKus Prestige Encore, a headset at 100%; Current codec, LDAC with the Hi-Res badge, Previous, Pause and Next, 44.1 kHz 32-bit · Stereo, and under it Direct 44.1 kHz in green and Vol 73% in gray; Locked · quality not readable on this device, in gray beside a check; the LDAC Lock card, open, with LDAC 44.1 kHz 32-bit · 909 kb/s under its title, Auto lock on On, Recommended sample rate dimmed with 44.1 kHz chosen, Playback quality on 909 kb/s, Lock now, and Last lock 08:20 · took 4.4 s; the Audio relay card, closed, saying Relaying Spotify in green; and Lenovo's pen button at the screen's right edge"></p>
 
-This is **version 2.2**. The [release notes](RELEASE.md) list what each version changed.
+This is **version 2.3**. The [release notes](RELEASE.md) list what each version changed.
 
 ## What it sets
 
@@ -33,10 +33,10 @@ Developed and tested on a **Samsung Galaxy S25 Edge** (One UI 9, Android 17), a 
 
 ## Installation
 
-Download `Intact-2.2.apk` from the [latest release] and open it on the device; Android asks to allow installing apps from that source first. Or install it from a computer with the device connected over USB or wireless debugging:
+Download `Intact-2.3.apk` from the [latest release] and open it on the device; Android asks to allow installing apps from that source first. Or install it from a computer with the device connected over USB or wireless debugging:
 
 ```bash
-adb install Intact-2.2.apk
+adb install Intact-2.3.apk
 ```
 
 Then grant the one permission an app can't ask for itself:
@@ -65,7 +65,7 @@ The build looks for the NDK's compiler where Homebrew puts it on a Mac (`brew in
 echo "ndk.bin=/path/to/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin" >>local.properties
 ```
 
-`./gradlew test` runs the unit tests of the dump readers, the rate fallback and the quality names, the lock verdict, the wait for the stream to sleep after a pause, the wait for the codecs to be agreed on after a connection, when and at which rate Auto lock locks, when a saved detection still holds, which app the mixer plays where and at what rate, what plays to a USB DAC, who may connect to the relay, which app it takes and when it lets go of one, which rates it tells of, how often the output's rate is looked at again, when its count of underruns starts over, how the head's names share its width, and of the direct output's silence ahead of the sound, of 16-bit samples packed as 24-bit, and of when an output is kept for the next stream, on the computer.
+`./gradlew test` runs the unit tests of the dump readers, the rate fallback and the quality names, the lock verdict, the wait for the stream to sleep after a pause, the wait for the codecs to be agreed on after a connection, when and at which rate Auto lock locks, when a saved detection still holds, which app the mixer plays where and at what rate, what plays to a USB DAC, who may connect to the relay, which app it takes and when it lets go of one, which rates it tells of, how often the output's rate is looked at again, when its count of underruns starts over, how the head's names share its width, and of the direct output's silence ahead of the sound and when it plays, of 16-bit samples packed as 24-bit, and of when an output is kept for the next stream, on the computer.
 
 Your build is signed with your own debug key, the release APK with mine. Android won't update one with the other, so uninstall the downloaded app before installing your own build, and grant `DUMP` again afterward. For Audio relay, start the relay again too.
 
@@ -121,7 +121,7 @@ On RedMagic and the Legion Tab the mixer runs at 48 kHz, whatever LDAC's rate. W
 
 On Samsung the mixer follows the codec, so with `DUMP` the line tells of the music that plays through it, at the rate its app hands it to Android: `Audio 44.1 kHz`, in green with LDAC at that rate, in orange with LDAC at another, as the mixer then resamples the music to LDAC's rate. A notification or a call beside the music doesn't count, nor, on any device, a sound loaded whole before it plays, such as a click or a game's effect. With nothing playing there is no line on Samsung.
 
-Where the music plays to a USB DAC, the card shows the DAC instead, also with Bluetooth off: its name, **USB DAC** under it, **USB** where the codec stands, Play/Pause, Previous and Next, and while music plays, with `DUMP`, what plays to it: `Direct 44.1 kHz` in green on a direct or bit-perfect output, `Audio 48 kHz` in green through a mixer at the music's rate, `Audio 44.1 kHz · mixer 48 kHz` in gray where the mixer resamples it, as **Sample rate** changes nothing there. After the rate, the DAC's media volume as Android has it, in percent of its steps. The LDAC Lock card, which is for headphones, closes meanwhile and says **No headphones connected**, without its arrow; it opens again for them where it was open.
+Where the music plays to a USB DAC, the card shows the DAC instead, also with Bluetooth off: its own name, as `Cayin RU7` where Android calls it `USB-Audio - Cayin RU7 Playback`, **USB DAC** under it, **USB** where the codec stands, Play/Pause, Previous and Next, and while music plays, with `DUMP`, what plays to it: `Direct 44.1 kHz` in green on a direct or bit-perfect output, `Audio 48 kHz` in green through a mixer at the music's rate, `Audio 44.1 kHz · mixer 48 kHz` in gray where the mixer resamples it, as **Sample rate** changes nothing there. After the rate, the DAC's media volume as Android has it, in percent of its steps. The LDAC Lock card, which is for headphones, closes meanwhile and says **No headphones connected**, without its arrow; it opens again for them where it was open.
 
 **Sample rate** follows the music this line tells of. On a direct output or through Samsung's mixer it moves to the music's rate by itself, where the headphones take LDAC at that rate, so the next lock leaves no resample. For music above 96 kHz, which LDAC doesn't carry, it moves to the highest rate of the same family that they take: 88.2 or 44.1 kHz for 176.4 and 352.8, 96 or 48 kHz for 192 and 384. Through RedMagic's or Lenovo's mixer it moves to the mixer's 48 kHz, the one rate that adds no resample there. Its label then reads **Recommended sample rate**, and reads **Sample rate** again once you pick a rate yourself, other headphones take over, or music plays at a rate the headphones don't take. With Auto lock off, it never locks by itself.
 
@@ -147,7 +147,7 @@ adb shell 'CLASSPATH=$(pm path nl.stouthart.intact | cut -d: -f2) setsid app_pro
 - **What it shows:** under the card's title, **Ready for a music app** in gray while the relay waits, **Waiting for headphones or a DAC** in gray while music goes elsewhere, as to the built-in speaker, where the relay takes no app, and **Relaying** and the app's name in green while it plays one past the mixer; **Current codec**'s line reads `Direct` and the rate. Where Intact can't confirm its output is direct, as where Android put it on its mixer after all because another app took the direct output a moment before, the card adds **direct output not confirmed**, in orange. It looks again every five seconds as the app plays, so a change of the output's rate, as the headphones' codec set to another rate, shows within five seconds. Where Intact's output runs out of sound while it relays, so there were gaps, the card counts the times after the app's name, in orange: `Relaying Spotify · 2 underruns`. The count goes on across pauses and starts over where the relay starts again, as for another app or another rate. Where Intact's output fails to open or play, the card says **Ready for a music app** again until one opens. A notification says the same, without the count, while **Direct output** is on, where Intact may notify.
 - **16-bit:** Android's capture gives 16-bit samples, so music of 24 bits or float arrives at 16.
 - **Output or rate changes:** the relay notices a move between the speaker and headphones or a DAC even if the music app keeps the same player. Where Android lists the rates its capture takes, it relays only at those; where it lists none, at any rate, unchecked.
-- **Pauses:** each time Intact's output opens, a quarter of a second of silence goes first, half a second to a USB DAC, so headphones and DACs lock onto the stream unheard. After the app pauses, the relay keeps it for 30 s, and takes it again the moment it plays. The device is kept awake only while the app plays, and in those 30 s. When the headphones go, Android tells the app, which pauses, as without the relay.
+- **Pauses:** as Intact's output opens, a quarter of a second of silence goes first, half a second to a USB DAC, so headphones and DACs lock onto the stream unheard: each time over Bluetooth, and to a DAC only where the output or its rate differs from the last time, as the DAC holds on to a stream it knows, or where the last silence was cut short. After the app pauses, the relay keeps it for 30 s, and takes it again the moment it plays. The device is kept awake only while the app plays, and in those 30 s. When the headphones go, Android tells the app, which pauses, as without the relay.
 - **A stream Android lets go of plays on:** where Android drops Intact's stream, as when another app that held the direct output stops, Intact opens another and plays on, three times at most each time the relay takes an app; past that, it waits 2 seconds before it opens one again.
 - **Off:** setting **Direct output** to **Off** gives the app back to Android's mixer at once. The relay listens on the device itself (127.0.0.1) and answers Intact alone.
 - **Swiped away, it is closed:** swiping Intact away from the recent apps does the same as **Off**, and its notification goes, until Intact is opened again, with **Direct output** left on. The relay itself waits, doing nothing, as only the shell can start it.

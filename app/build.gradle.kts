@@ -38,8 +38,8 @@ android {
         applicationId = "nl.stouthart.intact"
         minSdk = 34 // Android 14; tested on 16 (RedMagic Astra) and 17 (S25 Edge, Legion Tab).
         targetSdk = 37
-        versionCode = 4
-        versionName = "2.2"
+        versionCode = 5
+        versionName = "2.3"
     }
 
     sourceSets {

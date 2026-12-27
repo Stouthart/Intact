@@ -1,8 +1,13 @@
-<!-- 2.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 2.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 2.3 - December 2026
+
+- **Quicker to a DAC:** a relay that starts again on the same USB DAC at the same rate, as after a pause, plays at once: the silence ahead of the sound goes first only where the output or its rate is new to it, and each time over Bluetooth, as in SoPlay. A silence cut short, as where Android lets go of the stream meanwhile, plays again in full at the next start.
+- **A DAC by its own name:** the top card shows a DAC without its driver's word for what it does, as `Cayin RU7` for `USB-Audio - Cayin RU7 Playback`.
 
 ## 2.2 - December 2026
 

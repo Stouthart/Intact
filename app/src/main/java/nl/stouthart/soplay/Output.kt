@@ -209,9 +209,6 @@ internal class Spare(private val later: (Runnable) -> Unit) {
     }
 }
 
-/** The devices Android plays music to now, by its numbers for them: a device plugged in anew gets a new one. */
-fun outputDevices(audio: AudioManager): List<Int> = audio.getAudioDevicesForAttributes(MUSIC).map { it.id }
-
 /**
  * Takes 16-bit samples for a 24-bit stream, where a direct output refuses 16-bit and takes 24-bit, as a Legion Tab's
  * over Bluetooth at 44.1 kHz. The zero byte below each sample changes none of them.
@@ -261,6 +258,28 @@ fun outputMaxRate(audio: AudioManager): Int {
 private const val MIXER_RATE = 48_000
 private val HIGH_RATES = intArrayOf(384_000, 352_800, 192_000, 176_400, 96_000, 88_200) // The highest first
 
+/** Where music goes now: the devices, by Android's numbers for them (a device plugged in anew gets a new one), and
+ * whether that is Bluetooth (A2DP, LE Audio or a hearing aid), headphones that lock onto every stream anew. */
+internal data class OutputRoute(val devices: List<Int>, val bluetooth: Boolean)
+
+/** Where music goes now; null where Android can't tell, so the Resync delay's silence is kept. */
+internal fun AudioManager.outputRoute(): OutputRoute? = try {
+    getAudioDevicesForAttributes(MUSIC).takeIf { it.isNotEmpty() }?.let { all ->
+        OutputRoute(all.map { it.id }.sorted(), all.any { it.type in BLUETOOTH })
+    }
+} catch (e: RuntimeException) {
+    Log.w(TAG, "resync: audio route", e)
+    null
+}
+
+private val BLUETOOTH = setOf(
+    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+    AudioDeviceInfo.TYPE_HEARING_AID,
+    AudioDeviceInfo.TYPE_BLE_HEADSET,
+    AudioDeviceInfo.TYPE_BLE_SPEAKER,
+    AudioDeviceInfo.TYPE_BLE_BROADCAST,
+)
+
 /** The USB DAC Android plays music to now, of either kind; null while the music goes elsewhere, or to more than one. */
 fun AudioManager.usbOutput(): AudioDeviceInfo? = getAudioDevicesForAttributes(MUSIC).singleOrNull()
     ?.takeIf { it.isUsbOutput() }
@@ -283,11 +302,18 @@ fun mediaVolume(audio: AudioManager): Int =
 fun outputName(audio: AudioManager): String? {
     val device = audio.getAudioDevicesForAttributes(MUSIC).firstOrNull() ?: return null
     if (device.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER || device.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) return null
-    // Some phones name a USB device after its class too, "USB-Audio - Cayin RU7": the device's own name is what counts.
-    return device.productName?.toString()?.replace(USB_CLASS, "")?.trim()?.takeIf { it.isNotEmpty() }
+    return device.productName?.toString()?.let(::deviceName)
 }
 
+/**
+ * A device's own name from what Android calls it: some phones name a USB device after its class too, and its driver
+ * after what it does, "USB-Audio - Cayin RU7 Playback", where the device is the Cayin RU7. Null where nothing is left.
+ */
+internal fun deviceName(product: String): String? =
+    product.replace(USB_CLASS, "").replace(PLAYBACK, "").trim().takeIf { it.isNotEmpty() }
+
 private val USB_CLASS = Regex("""^\s*USB[- ]Audio\s*[-–:]\s*""", RegexOption.IGNORE_CASE)
+private val PLAYBACK = Regex("""\s+Playback\s*$""", RegexOption.IGNORE_CASE)
 
 internal val MUSIC = AudioAttributes.Builder()
     .setUsage(AudioAttributes.USAGE_MEDIA)
