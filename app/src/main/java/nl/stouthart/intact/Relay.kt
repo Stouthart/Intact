@@ -94,17 +94,21 @@ internal fun captureTakes(rate: Int, listed: List<IntArray>?) =
     listed.isNullOrEmpty() || listed.all { it.isEmpty() || rate in it }
 
 /**
- * The devices the relay helps with, as AudioDeviceInfo types: headphones or a DAC, by Bluetooth, USB or a wire. Not the
- * built-in speaker, nor HDMI or the earpiece: a direct output there gains nothing, where Android has one at all (on the
- * Legion, Dolby puts every direct stream to the speaker on its mixer).
+ * The devices the relay helps with, as AudioDeviceInfo types: headphones, a speaker or a DAC by Bluetooth (A2DP, LE
+ * Audio or a hearing aid), USB or a wire. Not the built-in speaker, nor HDMI or the earpiece: a direct output there
+ * gains nothing, where Android has one at all (on the Legion, Dolby puts every direct stream to the speaker on its mixer).
  */
 internal val LISTENING = setOf(
-    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET,
-    AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_HEARING_AID, AudioDeviceInfo.TYPE_BLE_HEADSET,
+    AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_BLE_BROADCAST, AudioDeviceInfo.TYPE_USB_DEVICE,
+    AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
 )
 
-/** Whether music goes to headphones or a DAC, by the device [types] Android plays media to now; null: not known. */
+/** Whether music goes where the relay helps, by the device [types] Android plays media to now; null: not known. */
 internal fun listening(types: List<Int>?) = types == null || types.any { it in LISTENING }
+
+/** Where Android plays media now: its devices, by their ids, and whether the relay helps there ([listening]). */
+internal data class Destination(val ids: List<Int>, val listens: Boolean)
 
 /**
  * Whether [apk], the APK a relay was started from, is gone: Intact was installed anew since, as Android puts each
@@ -149,11 +153,13 @@ object Relay {
     }
 
     private val media by lazy { AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build() }
-    // The device types Android plays media to now, as it tells the shell; null where it tells none.
-    private fun mediaDevices(): List<Int>? {
+    // Where Android plays media now, as it tells the shell; null where it tells none.
+    private fun mediaOutput(): Destination? {
         val m = manager ?: return null
         return try {
-            m.getAudioDevicesForAttributes(media).map { it.type }.ifEmpty { null }
+            m.getAudioDevicesForAttributes(media).takeIf { it.isNotEmpty() }?.let { all ->
+                Destination(all.map { it.id }.sorted(), listening(all.map { it.type }))
+            }
         } catch (e: RuntimeException) {
             Log.w(TAG, "relay: media devices", e)
             null
@@ -447,8 +453,8 @@ object Relay {
         private val clock: () -> Long = { System.nanoTime() },
         // Whether Android's capture takes a rate, as it lists them
         private val captures: (Int) -> Boolean = { captureTakes(it, captureRates) },
-        // Whether music goes to headphones or a DAC now
-        private val toListen: () -> Boolean = { listening(mediaDevices()) },
+        // Where music goes now
+        private val output: () -> Destination? = { mediaOutput() },
     ) {
         /** The app whose sound goes to the capture now, and at what rate; null for none. */
         @Volatile
@@ -481,6 +487,7 @@ object Relay {
         private var unreadTill = 0L // Not read again for them before then, past the first 5 s; 0 within those
         private var watchingDevice = false
         private var listened = false
+        private var wentTo: Destination? = null // Where music went at the last look that asked
 
         fun deviceWait(wait: Long): Long = if (watchingDevice) minOf(wait, DEVICE_NS) else wait
 
@@ -510,20 +517,34 @@ object Relay {
             val music = media.filter { it.uid !in shy }
             if (music.isEmpty()) unreadFor = emptySet() // Players that play again are read again at once
             watchingDevice = route != null || music.isNotEmpty()
-            val listens = watchingDevice && toListen()
-            if (listens != listened) {
+            val to = if (watchingDevice) output() else null
+            // Another device, the relay helping at both, as from a DAC to headphones: the players judged anew there, as
+            // for a move from the speaker, also the same player playing on. The device may have a direct output for
+            // the app's rate where the one before had none, or none where it had.
+            val moved = to != null && wentTo != null && to.ids != wentTo?.ids
+            if (to != null) wentTo = to
+            val listens = watchingDevice && to?.listens != false
+            if (listens != listened || moved) {
                 listened = listens
                 judged = emptySet()
                 heldFor = emptySet()
                 unreadFor = emptySet()
             }
-            // Only judge a new route after music moves back to headphones or a DAC, even for the same player.
+            // Only judge a new route after music moves back to where the relay helps, even for the same player.
             if (!listens && watchingDevice) {
                 if (route != null) set(null)
                 last = null
                 return Long.MAX_VALUE
             }
-            val r = route
+            var r = route
+            if (moved && r != null) {
+                seen = emptySet() // Its rate read anew, as the new device plays it
+                if (!supports(r.rate)) { // No direct output there for it: back to its mixer, the others judged
+                    set(null)
+                    last = null
+                    r = null
+                }
+            }
             if (r != null) {
                 val mine = music.filter { it.uid == r.uid }
                 if (mine.isNotEmpty()) {
@@ -552,9 +573,9 @@ object Relay {
                     }
                     return Long.MAX_VALUE
                 }
-                // Another app plays, or this one asks not to be captured: the output is let go of at once. Else after
-                // a while.
-                if (music.isEmpty() && r.uid !in shy) {
+                // Another app plays, also one that asks not to be captured, or this one asks it now: the output is let
+                // go of at once. Else after a while.
+                if (media.isEmpty()) {
                     val t = clock()
                     if (quiet == 0L) quiet = t
                     if (t - quiet < QUIET_NS) return quiet + QUIET_NS - t

@@ -59,6 +59,18 @@ class WaitTest {
     }
 
     @Test
+    fun autoLockWaitsForAStreamKeptAwakeLonger() {
+        // Measured on a Legion Tab: another sound on the headphones as one app went to the next, asleep after about 7 s.
+        assertFalse(wait(awakeUntil = 7000))
+        clock = 0
+        assertTrue(wait(awakeUntil = 7000, limit = AUTO_SLEEP_WAIT_MS))
+        assertTrue(clock in 7000..7025)
+        clock = 0
+        assertFalse(wait(awakeUntil = Long.MAX_VALUE, limit = AUTO_SLEEP_WAIT_MS))
+        assertTrue(clock >= AUTO_SLEEP_WAIT_MS)
+    }
+
+    @Test
     fun aStreamAlreadyAsleepIsNoWait() {
         assertTrue(wait(awakeUntil = 0))
         assertEquals(0L, clock)

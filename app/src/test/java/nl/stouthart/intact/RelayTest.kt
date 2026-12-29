@@ -191,13 +191,14 @@ class RelayTest {
     private var flinger: Flinger? = null
     private var noDirect = emptySet<Int>() // Rates the device has no direct output for
     private var noCapture = emptySet<Int>() // Rates Android's capture doesn't list
-    private var listens = true // Music goes to headphones or a DAC
+    private var listens = true // Music goes where the relay helps
+    private var device = 1 // The id of the device music goes to
     private var shut = emptySet<Int>() // Apps whose manifest asks not to be captured, by uid
     private var asked = 0 // How often Android was asked of an app's manifest
     private var skipped = 0L // ns the watch's clock is ahead of the real one
     private val watch = Relay.Watch(
         10318, { players }, { uid -> asked++; uid !in shut }, { hz, _ -> hz !in noDirect }, { flinger },
-        { System.nanoTime() + skipped }, { hz -> hz !in noCapture }, { listens },
+        { System.nanoTime() + skipped }, { hz -> hz !in noCapture }, { Destination(listOf(device), listens) },
     )
 
     private fun plays(uid: Int, pid: Int, id: Int) {
@@ -428,6 +429,23 @@ class RelayTest {
     }
 
     @Test
+    fun anAppThatAsksNotToBeCapturedEndsAPausedOnesRouteToo() {
+        plays(10300, 8700, 1)
+        flinger = dump("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP", "MIXER", 8700, 10300, 44100)
+        watch.look()
+        players = emptyList()
+        watch.look()
+        assertEquals(Route(10300, 44100), watch.route) // Paused: kept for a while
+        players = listOf(Relay.Player(10400, 9000, 2, 1, capturable = false))
+        watch.look()
+        assertNull(watch.route)
+        plays(10300, 8700, 1) // It plays again, while the other, paused, keeps the direct output: not routed at once
+        flinger = heldBy(10400)
+        assertEquals(500_000_000L, watch.look())
+        assertNull(watch.route)
+    }
+
+    @Test
     fun aFailedReadOfTheMixerIsTriedAgainShortly() {
         plays(10300, 8700, 1)
         flinger = null // As a dump that took too long
@@ -573,8 +591,53 @@ class RelayTest {
     }
 
     @Test
+    fun aMoveToAnOutputWithoutADirectOneGivesTheAppBackToItsMixer() {
+        plays(10300, 8700, 1)
+        flinger = dump("AUDIO_DEVICE_OUT_USB_DEVICE", "MIXER", 8700, 10300, 44100)
+        watch.look()
+        assertEquals(Route(10300, 44100), watch.route)
+        device = 2 // To LE Audio headphones without a direct output at 44.1 kHz, the same player playing on
+        noDirect = setOf(44100)
+        watch.look()
+        assertNull(watch.route)
+        assertEquals(Long.MAX_VALUE, watch.look())
+        assertNull(watch.route) // Nor routed again as it plays on, also as the app relayed last
+    }
+
+    @Test
+    fun aMoveToAnOutputWithADirectOneTakesTheSamePlayer() {
+        noDirect = setOf(44100)
+        plays(10300, 8700, 1)
+        flinger = dump("AUDIO_DEVICE_OUT_BLE_HEADSET", "MIXER", 8700, 10300, 44100)
+        watch.look()
+        assertNull(watch.route)
+        assertEquals(Long.MAX_VALUE, watch.look()) // Judged: left on its mixer
+        device = 2 // To a DAC with a direct output at 44.1 kHz, the same player playing on
+        noDirect = emptySet()
+        flinger = dump("AUDIO_DEVICE_OUT_USB_DEVICE", "MIXER", 8700, 10300, 44100)
+        watch.look()
+        assertEquals(Route(10300, 44100), watch.route)
+    }
+
+    @Test
+    fun aMoveKeepsTheRouteWhereTheNewOutputTakesItsRate() {
+        plays(10300, 8700, 1)
+        flinger = dump("AUDIO_DEVICE_OUT_USB_DEVICE", "MIXER", 8700, 10300, 44100)
+        watch.look()
+        assertEquals(Route(10300, 44100), watch.route)
+        device = 2 // To Bluetooth headphones, also with a direct output at 44.1 kHz
+        flinger = dump("AUDIO_DEVICE_OUT_REMOTE_SUBMIX", "MIXER", 8700, 10300, 44100)
+        watch.look()
+        assertEquals(Route(10300, 44100), watch.route)
+    }
+
+    @Test
     fun onlyHeadphonesAndDacsAreListenedTo() {
         assertTrue(listening(listOf(8))) // Bluetooth A2DP
+        assertTrue(listening(listOf(23))) // Hearing aid
+        assertTrue(listening(listOf(26))) // LE Audio headset
+        assertTrue(listening(listOf(27))) // LE Audio speaker
+        assertTrue(listening(listOf(30))) // LE Audio broadcast
         assertTrue(listening(listOf(11))) // USB device
         assertTrue(listening(listOf(3))) // Wired headset
         assertTrue(listening(listOf(4))) // Wired headphones

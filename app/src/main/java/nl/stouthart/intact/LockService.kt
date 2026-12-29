@@ -176,6 +176,7 @@ class LockService : Service(), BluetoothProfile.ServiceListener {
                 if (!waitForSleep(
                         { a2dp.isA2dpPlaying(device) }, { mediaPlaying(it, idle = audio.isMusicActive) },
                         { SystemClock.elapsedRealtime() }, { Thread.sleep(it) },
+                        if (auto) AUTO_SLEEP_WAIT_MS else SLEEP_WAIT_MS,
                     )
                 ) {
                     refused() // The stream stayed awake

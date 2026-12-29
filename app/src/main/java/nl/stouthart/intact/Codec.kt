@@ -585,12 +585,21 @@ fun verdict(e: Encoder?, r: Reported?, hz: Int, q: Long, hardware: Boolean, dump
 }
 
 /**
+ * Clears the rates [tried] as music plays at [to]. Those at other rates: a lock that failed there may have met a sound
+ * of the app before, and one goes again once that music is back. The music's own only where LDAC stands at it, as after
+ * a lock that held: one that failed for the music that still plays would pause it again and again.
+ */
+fun forget(tried: MutableSet<Int>, to: Int?, r: Reported?) {
+    if (to != null) tried.retainAll { it == to && !(r?.ldac == true && r.hz == to) }
+}
+
+/**
  * The rate Auto lock locks at now, or null for no lock. At the [first] look since the headphones connected: [want],
  * Sample rate's, unless the report [r] says LDAC holds there already, as far as a report alone can tell ([verdict]
  * without the encoder): the rate and depth, and on a [hardware] path the quality too. A connection sets LDAC up anew,
  * so it doesn't then, but a look again on the same connection, as after Android started the app again, may find it.
  * Later: [to], the rate Sample rate followed the music to, where LDAC is on at another rate. Don't retry a rate in
- * [tried] on this connection: a lock may pause the music.
+ * [tried] while that music plays: a lock may pause it. What music at another rate clears: [forget].
  */
 fun autoLock(first: Boolean, r: Reported?, want: Int, q: Long, hardware: Boolean, to: Int?, tried: Set<Int> = emptySet()): Int? = when {
     first -> want.takeIf { it !in tried && verdict(null, r, want, q, hardware, false) == Verdict.NOT_LOCKED }
@@ -774,6 +783,8 @@ fun Context.mediaPlaying(timeoutMs: Long = DUMP_TIMEOUT_MS, idle: Boolean? = nul
     if (dumpable()) dumpsys("media_session", timeoutMs) { parsePlaying(it, idle) } else null
 
 const val SLEEP_WAIT_MS = 5000L // How long a lock waits for the stream to sleep after a pause: its standby delay is about 3 s
+// Auto lock's: a sound that starts as one app goes to the next keeps the stream awake longer, about 7 s on a Legion Tab
+const val AUTO_SLEEP_WAIT_MS = 10_000L
 const val SLEEP_POLL_MS = 25L // How often the wait asks whether the stream sleeps
 const val PLAYING_CHECK_MS = 500L // How often the wait asks again whether the music plays
 

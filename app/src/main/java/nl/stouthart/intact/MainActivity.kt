@@ -1055,10 +1055,11 @@ class MainActivity : Activity(), BluetoothProfile.ServiceListener {
         }
         // Closed meanwhile, with no chevron, and no tap opens it; its line says why. After, what the next lock sets.
         findViewById<View>(R.id.lock_chevron).shown = !on
+        // The activity's own: in the header's apply, findViewById would look among the header's views alone
+        val open = findViewById<View>(R.id.lock_body).shown
         findViewById<View>(R.id.lock_header).apply {
             isClickable = !on
             // Nor does TalkBack call it collapsed, as if a tap opened it
-            val open = findViewById<View>(R.id.lock_body).shown
             stateDescription = if (on) null else getString(if (open) R.string.expanded else R.string.collapsed)
         }
         if (on) summary.setText(R.string.no_device)

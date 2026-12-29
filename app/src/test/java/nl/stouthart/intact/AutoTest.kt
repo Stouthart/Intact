@@ -46,4 +46,24 @@ class AutoTest {
         assertNull(autoLock(false, ldac48, 44100, high, true, 44100, setOf(44100, 96000)))
         assertEquals(88200, autoLock(false, ldac48, 88200, high, true, 88200, setOf(44100, 96000)))
     }
+
+    @Test
+    fun musicAtAnotherRateClearsAFailedLock() {
+        // A video app at 48 kHz, then music at 44.1 whose lock failed: the next turn from one to the other tries again.
+        val ldac48 = Reported(true, 48000, 32, high, 32)
+        val tried = mutableSetOf(44100)
+        forget(tried, 44100, ldac48) // The same music, still playing: not again
+        assertNull(autoLock(false, ldac48, 44100, high, true, 44100, tried))
+        forget(tried, null, ldac48) // No music read: nothing to go by
+        assertEquals(setOf(44100), tried)
+        forget(tried, 48000, ldac48) // The video app
+        assertEquals(44100, autoLock(false, ldac48, 44100, high, true, 44100, tried))
+    }
+
+    @Test
+    fun aLockThatHeldMayGoAgain() {
+        val tried = mutableSetOf(44100)
+        forget(tried, 44100, Reported(true, 44100, 32, high, 32))
+        assertEquals(emptySet<Int>(), tried)
+    }
 }

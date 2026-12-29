@@ -136,16 +136,16 @@ object Detour {
                 State.CONNECTING -> R.string.detour_connecting
                 State.ABSENT, State.OLD -> R.string.detour_absent
                 State.REFUSED -> R.string.detour_refused
-                State.READY, State.UNCONFIRMED -> if (toHeadphones(c)) R.string.detour_ready else R.string.detour_no_headphones
+                State.READY, State.UNCONFIRMED -> if (toListening(c)) R.string.detour_ready else R.string.detour_no_output
             },
         )
     }
 
     /**
-     * Whether Android plays media to headphones or a DAC now, by the relay's own rule ([listening]): elsewhere, as to the
+     * Whether Android plays media where the relay helps now, by its own rule ([listening]): elsewhere, as to the
      * built-in speaker, it takes no app. True where Android doesn't tell.
      */
-    private fun toHeadphones(c: Context) = try {
+    private fun toListening(c: Context) = try {
         val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
         val audio = c.getSystemService(AudioManager::class.java)
         listening(audio.getAudioDevicesForAttributes(media).map { it.type }.ifEmpty { null })

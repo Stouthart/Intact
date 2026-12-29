@@ -1,12 +1,21 @@
-<!-- 2.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 3.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
 
+## 3.0 - December 2026
+
+- **From one output to another:** a move between two outputs the relay helps with, as from a DAC to headphones, is judged anew, also where the music app keeps the same player: the relay takes the app where the new output has a direct output for its rate, as where the one before had none, and gives it back to its mixer where it has none. LE Audio speakers and broadcasts count as well, and the card waits with **Waiting for Bluetooth, USB or wired audio**.
+- **A DAC connected with Intact open:** Intact stays open as a USB DAC connects, and as it opens with one connected; 2.2 and 2.3 closed then.
+- **Another app ends a pause's hold at once,** also one that asks not to be captured: the relay lets go of the paused app, which it kept for up to 30 seconds before, and looks for a free direct output as that one plays again.
+- **Auto lock from one app to another:** it waits up to 10 seconds for the Bluetooth stream to sleep, 5 before, as another sound can keep it awake longer. A rate whose lock failed goes again once music at another rate has played; before, only after the headphones reconnected.
+
+Upgrading from 2.3: start the relay again after the install, as after any install.
+
 ## 2.3 - December 2026
 
-- **Quicker to a DAC:** a relay that starts again on the same USB DAC at the same rate, as after a pause, plays at once: the silence ahead of the sound goes first only where the output or its rate is new to it, and each time over Bluetooth, as in SoPlay. A silence cut short, as where Android lets go of the stream meanwhile, plays again in full at the next start.
+- **Quicker to a DAC:** a relay that starts again on the same USB DAC at the same rate, as after a pause, plays at once: the silence ahead of the sound goes first only where the output or its rate is new to it, and each time over Bluetooth. A silence cut short, as where Android lets go of the stream meanwhile, plays again in full at the next start.
 - **A DAC by its own name:** the top card shows a DAC without its driver's word for what it does, as `Cayin RU7` for `USB-Audio - Cayin RU7 Playback`.
 
 ## 2.2 - December 2026
@@ -29,7 +38,7 @@ Upgrading from 2.1: start the relay again after the install, as after any instal
 ## 2.1 - December 2026
 
 - **A USB DAC:** where the music plays to a USB DAC, the top card shows it by its name rather than **No headphones connected**, also with Bluetooth off: **USB** where the codec stands, Play, Previous and Next, and the line of what plays to it with the volume, as `Direct 44.1 kHz · Vol 67%`. The Lock card, now titled **LDAC Lock**, which is for headphones, closes meanwhile and says **No headphones connected**, without its arrow, and opens again for them. Relayed to a USB DAC, the sound starts after half a second of silence, a quarter for headphones.
-- **Allow access:** where Nearby devices was refused, the card says Intact needs it, with **Allow access**, which asks again, or opens Android's page for Intact once Android no longer asks, as in SoPlay.
+- **Allow access:** where Nearby devices was refused, the card says Intact needs it, with **Allow access**, which asks again, or opens Android's page for Intact once Android no longer asks.
 - **A steadier relay:** a route that won't start, or a capture that fails, is given up for that app until its playback changes, rather than Intact connecting anew every 2 seconds, with a gap in the sound each time.
 
 Upgrading from 2.0: start the relay again after the install, as after any install.
@@ -57,6 +66,6 @@ The first version: LDAC at its best on your headphones, and a music app's sound 
 
 - **Lock:** one tap sets the headphones' LDAC to its top quality, or to 606 or 660 kb/s where the air is busy, at the chosen or recommended sample rate, and checks what the encoder actually runs: by a detour via AAC where the phone encodes LDAC itself, by one change with playback paused where the audio chip does.
 - **Auto lock:** as headphones paired with Intact connect, a lock follows by itself, and again where the music that plays needs LDAC at another rate. Where the lock needs the music paused, Auto lock pauses it and has it play on after, to the same headphones alone.
-- **Audio relay:** with the relay started over adb, the music app's sound plays past Android's mixer, on a direct output at the app's own rate, so a mixer fixed at 48 kHz no longer resamples music at 44.1 kHz. Its output is SoPlay's: a quarter of a second of silence first, and a stream Android lets go of opened anew.
+- **Audio relay:** with the relay started over adb, the music app's sound plays past Android's mixer, on a direct output at the app's own rate, so a mixer fixed at 48 kHz no longer resamples music at 44.1 kHz. Its output starts with a quarter of a second of silence, and opens anew a stream Android lets go of.
 - **Current codec:** the codec, its format and whether anything on the way resamples the music, with Play/Pause, Previous and Next for the music app.
 - **Settings** from the gear in the head, with Appearance: System, Light or Dark.

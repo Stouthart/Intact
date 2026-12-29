@@ -86,7 +86,7 @@ class AutoService : CompanionDeviceService(), BluetoothProfile.ServiceListener {
     private val audio get() = getSystemService(AudioManager::class.java)
     private val present = HashSet<Int>() // The pairings Android told of as connected, by its id for them
     private val looked = HashSet<String>() // Headphones looked at since they connected, by address
-    private val tried = HashMap<String, MutableSet<Int>>() // The rates tried on each connection
+    private val tried = HashMap<String, MutableSet<Int>>() // The rates tried on each connection, until music at another plays
     private var pending: Pair<String, Int>? = null // The last lock, which may have been refused before trying
     private val retried = HashSet<String>() // Headphones whose refused lock went again since they connected: once
     private val toggled = Runnable { if (AutoMode.on(this)) start() else stop() }
@@ -265,10 +265,8 @@ class AutoService : CompanionDeviceService(), BluetoothProfile.ServiceListener {
             Rate.set(this, to)
             Last.changed(this) // An open screen's Sample rate slides there.
         }
-        // LDAC stands at the music's rate, as after a lock that held: one there may go again later. Not one that failed
-        // at another rate.
         val rates = tried.getOrPut(address) { HashSet() }
-        if (to != null && r?.ldac == true && r.hz == to) rates.remove(to)
+        forget(rates, to, r)
         looked += address
         val hz = autoLock(first, r, Rate.target(this, path), Quality.target(this), path?.hardware == true, to, rates)
             ?: return
